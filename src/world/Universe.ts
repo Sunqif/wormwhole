@@ -74,6 +74,7 @@ export class Universe {
   readonly sunColor = new THREE.Color();
   readonly cubeTarget: THREE.WebGLCubeRenderTarget;
   envMap: THREE.Texture | null = null;
+  private envTarget: THREE.WebGLRenderTarget | null = null;
 
   private readonly skyGroup = new THREE.Group();
   private readonly sky: SkyDome;
@@ -227,8 +228,11 @@ export class Universe {
     if (this.blackHole) this.blackHole.group.visible = false;
     this.cubeCamera.update(renderer, this.bgScene);
     if (this.blackHole) this.blackHole.group.visible = bh;
-    if (this.envMap) this.envMap.dispose();
-    this.envMap = pmrem.fromCubemap(this.cubeTarget.texture).texture;
+    // release the whole previous PMREM target (disposing only its texture leaks the target)
+    const rt = pmrem.fromCubemap(this.cubeTarget.texture);
+    this.envTarget?.dispose();
+    this.envTarget = rt;
+    this.envMap = rt.texture;
   }
 
   /**
@@ -279,6 +283,6 @@ export class Universe {
     this.blackHole?.dispose();
     for (const c of this.comets) c.dispose();
     this.cubeTarget.dispose();
-    this.envMap?.dispose();
+    this.envTarget?.dispose();
   }
 }

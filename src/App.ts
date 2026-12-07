@@ -178,7 +178,20 @@ export class App implements SequenceHost {
     this.fg.add(this.destination.fgGroup);
     this.post.render(0);
     this.fg.remove(this.destination.fgGroup);
+    // and the state on the far side of the jump (other environment map, other near field)
+    this.activateUniverse(this.destination);
+    this.post.render(0);
+    this.activateUniverse(this.origin);
+    // the sky probe re-taken mid-jump renders into a cube target (different program variants)
+    this.setTransitMode(true);
+    this.origin.capture(r, this.pmrem);
+    this.destination.capture(r, this.pmrem);
+    this.post.render(0);
+    this.setTransitMode(false);
     for (const o of hidden) o.visible = false;
+    this.origin.capture(r, this.pmrem);
+    this.destination.capture(r, this.pmrem);
+    this.fg.environment = this.active.envMap;
     // Render one frame of each mode so post targets and lens shader are ready.
     this.post.render(0);
     // and the transit mode (lens off, relativistic aberration on)
@@ -458,7 +471,9 @@ export class App implements SequenceHost {
     if (this.state !== 'playing' || this.sequence.active) return;
     // the jump drive takes over from whatever drive was running
     this.flight.tier = DriveTier.Jet;
+    this.flight.tierBlend = 0;
     this.navMap.toggle(false);
+    this.hud.btnMap.classList.remove('active');
     this.sequence.start('player');
     this.hud.showAlert(bi('跃迁程序启动 · 自动驾驶接管', 'WARP SEQUENCE INITIATED'), 3, 'info');
   }
