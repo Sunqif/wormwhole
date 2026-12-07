@@ -71,7 +71,7 @@ export class Starfield {
       starColor(Math.pow(r(), 1.0 - (bias - 0.5)) , c);
       // magnitude distribution: many faint, few bright
       const mag = Math.pow(r(), 9.0);
-      const bright = 0.35 + mag * 3.5;
+      const bright = 0.22 + mag * 2.2;
       col.set([c.r * bright, c.g * bright, c.b * bright], i * 3);
       size[i] = 1.0 + mag * 5.0 + r() * 0.8;
       phase[i] = r() * 100;
@@ -131,7 +131,7 @@ export class Starfield {
     for (let i = 0; i < m; i++) {
       mpos.set([(r() - 0.5) * 4000, (r() - 0.5) * 4000, (r() - 0.5) * 4000], i * 3);
       starColor(r(), c);
-      const b = 0.4 + Math.pow(r(), 6) * 2.5;
+      const b = 0.25 + Math.pow(r(), 6) * 1.4;
       mcol.set([c.r * b, c.g * b, c.b * b], i * 3);
       msize[i] = 1.2 + r() * 2.2;
     }

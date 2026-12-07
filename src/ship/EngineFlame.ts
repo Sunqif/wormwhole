@@ -30,7 +30,7 @@ const FLAME_FRAG = /* glsl */ `
     float fade = pow(1.0 - along, 1.4 + (1.0 - uThrottle) * 1.5);
     float i = body * fade * (0.55 + 0.45 * n) * mix(1.0, diamonds, 0.35 * uCore);
     vec3 col = mix(uColor, uHot, pow(fade, 3.0) * uCore + uWarp * 0.4);
-    gl_FragColor = vec4(col * i * (0.4 + uThrottle * 1.6), 1.0);
+    gl_FragColor = vec4(col * i * (0.3 + uThrottle * 1.0), 1.0);
   }
 `;
 
@@ -126,7 +126,7 @@ export class EngineFlame {
       m.uniforms.uThrottle.value = Math.min(1.5, t + charge * 0.6);
       m.uniforms.uWarp.value = warp;
     }
-    this.glowMat.uniforms.uIntensity.value = 0.5 + t * 0.8 + charge * 1.5 + warp;
+    this.glowMat.uniforms.uIntensity.value = 0.25 + t * 0.45 + charge * 1.2 + warp * 0.8;
   }
 
   update(time: number): void {
