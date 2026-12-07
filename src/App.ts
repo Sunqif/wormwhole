@@ -693,7 +693,6 @@ export class App implements SequenceHost {
     const density = lerp(1, fx.inTransit ? 0.45 : 0.75, smoothstep(0.6, 1, wf));
     this.engine.renderer.getDrawingBufferSize(this.bufSize);
     this.warpStreaks.update(dt, vis * lerp(1, 0.8, smoothstep(0.6, 1, wf)) * (1 + fx.surge * 0.4), speed, 0.04 + fx.surge * 0.02, twist, density, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
-    this.warpStreaks.setClear(Math.min(1, fx.bubble) * 0.75);
     // the sky streams faster the harder the drive pushes
     this.flowTime += dt * (0.5 + fx.surge * 0.9) * (0.4 + 0.6 * smoothstep(0.1, 1, wf));
   }
@@ -763,9 +762,14 @@ export class App implements SequenceHost {
     L.spectral = fx.spectral * kf;
     // the warp bubble sits around the nose: its front cap curves out ahead of the ship
     L.bubble = fx.bubble * kf;
-    // (a big sphere: its cap spans most of the frame, so it reads as a curved pane, not a ring)
-    L.bubbleRadius = 34;
-    L.bubblePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, 12 - L.bubbleRadius);
+    // a patch of compressed space riding just ahead of the nose (the hull is ~14 long)
+    L.bubbleRadius = 14;
+    L.bubblePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, 15);
+    // streaks give way where they cross it, so the bending shows in the sky behind
+    this.tmp.copy(L.bubblePos).project(this.engine.camera);
+    const dist = Math.max(1, this.engine.camera.position.distanceTo(L.bubblePos));
+    const ndcR = (L.bubbleRadius / dist) * this.engine.camera.projectionMatrix.elements[5];
+    this.warpStreaks.setClear(Math.min(1, fx.bubble) * 0.8, this.tmp.x, this.tmp.y, ndcR);
     // a gentle lens-like swell around the vanishing point on top of it
     u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.18 * Math.min(1.3, k);
     u.uTintColor.value.copy(this.wormhole.colorA);

@@ -139,61 +139,70 @@ const LENS_FRAG = /* glsl */ `
     return acc / wsum;
   }
 
-  // Space bent ahead of the ship: at these speeds the space in front of the nose piles up into a
-  // curved zone of distortion (the front cap of a sphere around the nose, with no surface of
-  // its own). Light passing through it is bent (more toward its border, the view bulging like
-  // a lens), stirred by turbulence that streams outward with the flow, and split slightly by
-  // wavelength; the light it bends is focused into thin flowing caustics and glints along its
-  // curve. Returns the light it adds; bends d in place and leaves the dispersion in gDisp*.
+  // Space bent ahead of the ship: at these speeds a patch of space piles up just in front of the
+  // nose and rides along with it: a flattened, curved lens of compressed space (an ellipsoid,
+  // wide across and thin along the flight path) with no surface of its own. Only light passing
+  // through that patch is bent (magnified toward its middle like a lens), stirred by turbulence
+  // that streams outward across it and split slightly by wavelength; the light it gathers glows
+  // faintly at its border and glints along its curve. Returns the light it adds; bends d in
+  // place and leaves the dispersion in gDisp*.
   float gDisp;
   vec3 gDispR;
   vec3 gDispB;
   vec3 warpBubble(inout vec3 d) {
     gDisp = 0.0;
-    vec3 oc = uCamPos - uBubblePos;
-    float b = dot(oc, d);
-    float h = b * b - (dot(oc, oc) - uBubbleR * uBubbleR);
-    if (h < 0.0) return vec3(0.0);
-    float th = -b + sqrt(h);
-    if (th <= 0.0) return vec3(0.0);
-    vec3 n = normalize(uCamPos + d * th - uBubblePos);
-    float cn = dot(n, uVelDir);
-    float cap = smoothstep(0.42, 0.8, cn);
-    if (cap <= 0.0) return vec3(0.0);
-    vec3 radial = n - uVelDir * cn;
-    float rl = length(radial);
-    vec3 rn = rl > 1e-4 ? radial / rl : vec3(0.0);
-    vec3 axB = cross(uVelDir, rn);
-    float edge = 1.0 - smoothstep(0.5, 1.0, cn);
-    float lat = acos(clamp(cn, -1.0, 1.0));
-    float amt = uBubble * cap;
-    // turbulence carried outward with the streaming space
-    vec3 q = rn * 2.2 + vec3(0.0, 0.0, lat * 5.0 - uFlowTime * 1.6);
-    float nA = snoise(q);
-    float nB = snoise(q + vec3(17.3, 4.1, 0.0));
-    vec3 off = -rn * (0.03 + 0.26 * edge) + (rn * nA + axB * nB) * (0.03 + 0.06 * edge);
-    vec3 dIn = d;
-    d = normalize(dIn + off * amt);
-    gDisp = amt * (0.4 + 0.6 * edge);
-    gDispR = normalize(dIn + off * amt * 0.78);
-    gDispB = normalize(dIn + off * amt * 1.28);
-    // the bent space catches and throws back the bright light ahead
-    float fres = pow(clamp(1.0 - abs(dot(dIn, n)), 0.0, 1.0), 2.0);
-    vec3 rd = normalize(reflect(dIn, rn) + uVelDir * 0.6);
-    vec3 refl = fetchBg(aberrateDir(rd, uBeta)) * 1.6;
-    // caustics: thin filaments of focused light where the bending is strongest, streaming outward
-    float ca = 1.0 - abs(snoise(rn * 7.0 + vec3(0.0, 0.0, lat * 1.6 - uFlowTime * 1.3)));
-    float caustic = pow(ca, 28.0) * edge * smoothstep(0.15, 0.5, lat);
-    // glints along the curve (upper left strong, lower right faint), broken up by the turbulence
+    vec3 v = uVelDir;
+    const float SQ = 2.4; // across : along the flight path
+    vec3 p = uBubblePos - uCamPos;
+    vec3 ps = p + v * dot(p, v) * (SQ - 1.0);
+    vec3 ds = normalize(d + v * dot(d, v) * (SQ - 1.0));
+    float tca = dot(ps, ds);
+    if (tca <= 0.0) return vec3(0.0);
+    vec3 toC = ps - ds * tca;
+    // wider than tall: a curved plate of space spanning the ship's width
     vec3 camUp = normalize((uCamWorld * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
     vec3 camRight = normalize((uCamWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
-    float sa = sin(uFlowTime * 0.15) * 0.25;
-    vec3 h1 = normalize(camUp * cos(0.75 + sa) - camRight * sin(0.75 + sa));
-    float arc1 = exp(-pow((lat - 0.6) / 0.05, 2.0)) * pow(max(dot(rn, h1), 0.0), 3.0);
-    float arc2 = exp(-pow((lat - 0.5) / 0.04, 2.0)) * pow(max(dot(rn, -h1), 0.0), 6.0);
-    float glint = (arc1 + arc2 * 0.5) * (0.35 + 0.9 * smoothstep(-0.3, 0.7, nA));
-    vec3 cool = vec3(0.82, 0.9, 1.0);
-    vec3 add = refl * (0.04 + 0.5 * fres) + cool * glint * (0.15 + min(refl, vec3(2.0)) * 1.1) + (cool + min(refl, vec3(2.0)) * 0.5) * caustic * 0.14;
+    float r = length(toC + camUp * dot(toC, camUp) * 0.75) / uBubbleR;
+    if (r >= 1.0) return vec3(0.0);
+    vec3 e = toC / max(length(toC), 1e-4);
+    e = normalize(e - v * dot(e, v) * (1.0 - 1.0 / SQ) + vec3(1e-5));
+    vec3 ax = cross(v, e);
+    float fall = 1.0 - smoothstep(0.6, 1.0, r);
+    // lens profile: nothing at the middle and at the border, strongest in between
+    float lens = r * (1.0 - r * r) * 2.6;
+    // turbulence streaming outward across the patch
+    vec3 q = toC / uBubbleR * 2.2 + vec3(0.0, 0.0, r * 2.2 - uFlowTime * 1.5);
+    float nA = snoise(q);
+    float nB = snoise(q + vec3(17.3, 4.1, 0.0));
+    float amt = uBubble;
+    // compressed space: the patch shows more of the sky squeezed into it, pulling the
+    // surrounding streaks in and bending them around its edge
+    // plus a swirl and ripples of refraction running outward, so the bending shows even against
+    // the radially symmetric sky around the vanishing point
+    float wave = sin(r * 17.0 - uFlowTime * 9.0 + nA * 0.8);
+    vec3 off = (-e * lens * 0.2 + ax * lens * 0.13 + e * wave * 0.02 * fall * (1.0 - 0.5 * r) + (e * nA + ax * nB) * 0.012 * fall) * amt;
+    vec3 dIn = d;
+    d = normalize(dIn + off);
+    gDisp = amt * fall * smoothstep(0.25, 0.75, r);
+    gDispR = normalize(dIn + off * 0.72);
+    gDispB = normalize(dIn + off * 1.35);
+    // light of the streaming space ahead, caught and thrown back by the bent patch
+    vec3 rd = normalize(reflect(dIn, -e) + v * 0.6);
+    vec3 refl = min(fetchBg(aberrateDir(rd, uBeta)) * 1.6, vec3(2.5));
+    float sa = sin(uFlowTime * 0.15) * 0.3;
+    vec3 h1 = normalize(camUp * cos(0.7 + sa) - camRight * sin(0.7 + sa));
+    // glints along the curve: upper left strong, lower right faint, broken by the turbulence
+    float g1 = exp(-pow((r - 0.74) / 0.07, 2.0)) * pow(max(dot(-e, h1), 0.0), 3.0);
+    float g2 = exp(-pow((r - 0.66) / 0.05, 2.0)) * pow(max(dot(e, h1), 0.0), 5.0);
+    float glint = (g1 + g2 * 0.5) * (0.35 + 0.9 * smoothstep(-0.3, 0.7, nA));
+    // the compressed light glows softly toward the border, never as a hard ring
+    float border = exp(-pow((r - 0.82) / 0.12, 2.0)) * (0.2 + 0.8 * nB * nB);
+    // filaments of focused light running outward across it
+    float ca = 1.0 - abs(snoise(e * 6.5 + vec3(0.0, 0.0, r * 1.8 - uFlowTime * 1.3)));
+    float caustic = pow(ca, 24.0) * lens;
+    vec3 cool = vec3(0.8, 0.9, 1.0);
+    float crest = pow(0.5 + 0.5 * wave, 8.0) * fall * smoothstep(0.1, 0.5, r);
+    vec3 add = refl * (0.03 + 0.2 * border) + cool * glint * (0.25 + refl * 1.3) + cool * border * 0.04 + (cool + refl * 0.4) * caustic * 0.16 + (cool * 0.5 + refl * 0.25) * crest * 0.08;
     return add * amt;
   }
 
