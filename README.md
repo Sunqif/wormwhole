@@ -3,7 +3,7 @@
 A real-time, cinematic 3D wormhole-jump flight simulator in the browser: **Three.js + TypeScript + GLSL + Vite**.
 Everything — ship, planets, nebulae, wormhole, tunnel, HUD, and even the sound — is generated procedurally in code. No external model, texture or audio files.
 
-一个可以直接在浏览器里玩的电影级 3D 虫洞跃迁飞行模拟器。飞船、星球、星云、虫洞、隧道、仪表、音效全部由代码程序化生成。
+一个可以直接在浏览器里玩的电影级 3D 虫洞跃迁飞行模拟器。飞船、星球、星云、虫洞、仪表、音效全部由代码程序化生成。
 
 ---
 
@@ -42,7 +42,7 @@ npm run preview    # 本地预览 dist/
 
 ## 跃迁流程 / The six phases
 
-全过程是一个连续镜头，不切换背景图，宇宙是在隧道末端真正切换的：
+全过程是一个连续镜头，不切换背景图，飞船穿过虫洞喉口时真正切换到另一个宇宙：
 
 | 阶段 | 内容 |
 | --- | --- |
@@ -69,7 +69,7 @@ npm run preview    # 本地预览 dist/
 - 连续的等离子尾流（逐帧采样、面向相机的条带，跃迁时锁定为稳定光束）、相机空间的光速星光拉丝（长度 = 速度 × 曝光时间；宽度与亮度按真实透视随距离变化，屏幕上短于数像素的光丝自动淡出）+ 后期曲率变形、Instanced 小行星；
 - 分层深空：带颗粒感星云团与暗尘带的银河、银心隆起、幂律星等分布的数万颗恒星、带衍射星芒的亮星、深空背景星系、会真实遮挡星光的暗星云、平滑旋臂盘面的旋涡星系；
 - 远景星体与星云绘制在远裁剪面，行星会正确遮挡星光；行星带临边昏暗、窄晨昏线、夜面天光补光与软环影；确定性随机数（mulberry32）保证每次宇宙一致。
-- **Web Audio 程序化音效**：环境底噪、引擎、充能、虫洞开启、隧道呼啸、抵达冲击；音量与静音。浏览器要求首次点击后才能发声。
+- **Web Audio 程序化音效**：环境底噪、引擎、充能、虫洞开启、光速穿越呼啸、抵达冲击；音量与静音。浏览器要求首次点击后才能发声。
 - **资源释放**：所有几何体、材质、渲染目标、CubeMap 都在 `dispose()` 中释放（冒烟测试验证 dispose 后 geometries / textures 归零）。
 
 ## 目录结构 / Project layout
