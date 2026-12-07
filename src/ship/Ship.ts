@@ -85,7 +85,8 @@ export class Ship {
     this.trail.setColors(c.clone().lerp(new THREE.Color(1, 1, 1), 0.4).multiplyScalar(3), c.clone().multiplyScalar(0.9));
     this.charger.setColor(c);
     this.light.color.copy(c).lerp(new THREE.Color(1, 1, 1), 0.3);
-    this.baseStrip.copy(c).multiplyScalar(2.8);
+    this.baseStrip.copy(c).multiplyScalar(0.7);
+    for (const t of this.parts.turbines) t.uniforms.uColor.value.copy(c).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(1.4);
     this.baseNozzle.copy(c).lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(5);
   }
 
@@ -118,6 +119,10 @@ export class Ship {
     this.parts.stripMaterial.color.copy(this.baseStrip).multiplyScalar(pulse);
     this.parts.nozzleGlowMaterial.color.copy(this.baseNozzle).multiplyScalar(0.4 + thr * 0.8 + this.charge * 1.2 + this.warp);
     this.light.intensity = 25 + thr * 60 + this.charge * 160 + this.warp * 120;
+    for (const t of this.parts.turbines) {
+      t.uniforms.uTime.value = time;
+      t.uniforms.uPower.value = Math.min(1.5, thr + this.charge * 0.8 + this.warp * 0.5);
+    }
 
     for (const nl of this.parts.navLights) {
       const t = ((time + nl.phase) % nl.period) / nl.period;
@@ -130,7 +135,7 @@ export class Ship {
     // Exhaust particles in world space
     const back = this.tmp.copy(this.forward).negate();
     const speed = this.velocity.length();
-    const rate = 70 + thr * 260 + this.warp * 300 + Math.min(speed, 600) * 0.2;
+    const rate = (70 + thr * 220 + Math.min(speed, 600) * 0.15) * (1 - this.warp * 0.75);
     this.trail.emit(dt, time, this.nozzleWorld, back, this.velocity, rate, 25 + thr * 55);
     this.trail.update(time, pixelRatio, this.trailIntensity);
   }

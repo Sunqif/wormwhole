@@ -4,6 +4,8 @@ import { createHullTextures } from './hullTextures';
 
 export interface ShipModelParts {
   root: THREE.Group;
+  /** Animated turbine-disc shader materials at the engine exits. */
+  turbines: THREE.ShaderMaterial[];
   /** Local positions of engine nozzle exits (ship space, pointing +Z). */
   nozzles: { position: THREE.Vector3; radius: number; main: boolean }[];
   navLights: { mesh: THREE.Mesh; phase: number; period: number; strobe: boolean }[];
@@ -53,27 +55,29 @@ export function buildShipModel(): ShipModelParts {
   disposables.push(albedo, roughness, wingAlbedo, wingRough);
 
   const hull = new THREE.MeshPhysicalMaterial({
-    color: 0xe4e8ee,
+    color: 0x9ba3ad,
     map: albedo,
     roughnessMap: roughness,
-    metalness: 0.86,
-    roughness: 0.55,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.18,
-    envMapIntensity: 1.35,
+    metalness: 0.82,
+    roughness: 0.5,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.2,
+    envMapIntensity: 1.5,
+    flatShading: true,
   });
   const wingMat = hull.clone();
   wingMat.map = wingAlbedo;
   wingMat.roughnessMap = wingRough;
   const dark = new THREE.MeshPhysicalMaterial({
-    color: 0x262b33,
+    color: 0x1c2027,
+    flatShading: true,
     metalness: 0.92,
     roughness: 0.38,
     clearcoat: 0.3,
     envMapIntensity: 1.2,
   });
   const accent = new THREE.MeshPhysicalMaterial({
-    color: 0x1d4f9c,
+    color: 0x3b4a5e,
     metalness: 0.7,
     roughness: 0.3,
     clearcoat: 1,
@@ -92,7 +96,7 @@ export function buildShipModel(): ShipModelParts {
     iridescence: 0.6,
     iridescenceIOR: 1.4,
   });
-  const stripMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.35, 1.6, 3.2) });
+  const stripMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.9, 1.6) });
   const nozzleGlowMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 3.5, 6.0), side: THREE.DoubleSide });
   disposables.push(hull, wingMat, dark, accent, glass, stripMaterial, nozzleGlowMaterial);
 
@@ -111,13 +115,13 @@ export function buildShipModel(): ShipModelParts {
     [0.0, 7.4], [0.12, 7.2], [0.32, 6.7], [0.62, 5.7], [0.92, 4.3], [1.16, 2.6], [1.3, 0.8],
     [1.32, -0.8], [1.28, -2.6], [1.18, -4.2], [1.06, -5.4], [0.98, -5.9], [0.7, -6.1], [0.0, -6.15],
   ];
-  add(lathe(fuselageProfile, 48, 1.15, 0.62), hull);
+  add(lathe(fuselageProfile, 10, 1.15, 0.62), hull);
   // Dorsal spine
-  add(lathe([[0, 3.5], [0.25, 2.8], [0.42, 0.5], [0.45, -3.6], [0.32, -5.2], [0, -5.5]], 24, 1.0, 0.9), dark, new THREE.Vector3(0, 0.62, 0));
+  add(lathe([[0, 3.5], [0.25, 2.8], [0.42, 0.5], [0.45, -3.6], [0.32, -5.2], [0, -5.5]], 6, 1.0, 0.9), dark, new THREE.Vector3(0, 0.62, 0));
   // Chin sensor pod
   add(lathe([[0, 6.0], [0.18, 5.6], [0.3, 4.6], [0.3, 3.2], [0.0, 3.0]], 20), dark, new THREE.Vector3(0, -0.52, 0));
   // Livery accent band
-  add(lathe([[1.335, 0.1], [1.345, -0.4], [1.335, -0.9]], 48, 1.15, 0.62), accent);
+  add(lathe([[1.335, 0.1], [1.345, -0.4], [1.335, -0.9]], 10, 1.15, 0.62), accent);
 
   // ---- Canopy ----
   const canopyGeo = new THREE.SphereGeometry(1, 40, 20, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -153,6 +157,43 @@ export function buildShipModel(): ShipModelParts {
   buildWing(1);
   buildWing(-1);
 
+  // ---- Turbine exit discs (animated radial blades around a white-hot core) ----
+  const turbines: THREE.ShaderMaterial[] = [];
+  const makeTurbine = (blades: number) => {
+    const m = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: { uTime: { value: 0 }, uPower: { value: 0.5 }, uColor: { value: new THREE.Color(0.55, 0.85, 1.4) }, uBlades: { value: blades } },
+      vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: /* glsl */ `
+        uniform float uTime, uPower, uBlades;
+        uniform vec3 uColor;
+        varying vec2 vUv;
+        void main() {
+          vec2 p = vUv * 2.0 - 1.0;
+          float r = length(p);
+          if (r > 1.0) discard;
+          float a = atan(p.y, p.x);
+          float blades = smoothstep(0.55, 1.0, sin(a * uBlades + uTime * (8.0 + uPower * 22.0) + r * 3.0) * 0.5 + 0.5);
+          float ringOuter = exp(-pow((r - 0.86) * 18.0, 2.0));
+          float ringInner = exp(-pow((r - 0.38) * 16.0, 2.0));
+          float core = exp(-r * r * 26.0);
+          float bladeZone = smoothstep(0.3, 0.42, r) * smoothstep(0.92, 0.75, r);
+          float v = core * 3.2 + ringOuter * 1.3 + ringInner * 1.6 + blades * bladeZone * 0.9;
+          vec3 c = mix(uColor, vec3(1.0), clamp(core * 1.5 + ringInner * 0.5, 0.0, 1.0));
+          gl_FragColor = vec4(c * v * (0.35 + uPower * 0.9), 1.0);
+        }
+      `,
+    });
+    turbines.push(m);
+    disposables.push(m);
+    return m;
+  };
+  const discGeo = new THREE.CircleGeometry(1, 48);
+  disposables.push(discGeo);
+
   // ---- Engine nacelles ----
   const nozzles: ShipModelParts['nozzles'] = [];
   const nacelleProfile: [number, number][] = [
@@ -161,7 +202,7 @@ export function buildShipModel(): ShipModelParts {
   const nacelleZ = 0.6;
   for (const side of [1, -1] as const) {
     const pos = new THREE.Vector3(2.35 * side, -0.12, nacelleZ);
-    const g = lathe(nacelleProfile, 32);
+    const g = lathe(nacelleProfile, 12);
     add(g, hull, pos);
     // Intake ring
     const intake = new THREE.TorusGeometry(0.42, 0.08, 10, 32);
@@ -170,9 +211,10 @@ export function buildShipModel(): ShipModelParts {
     const bell = lathe([[0.56, -5.7], [0.62, -6.1], [0.6, -6.5], [0.5, -6.55]], 32);
     bell.translate(0, 0, 0);
     add(bell, dark, pos);
-    const glowDisc = new THREE.CircleGeometry(0.48, 32);
-    const gd = add(glowDisc, nozzleGlowMaterial, pos.clone().add(new THREE.Vector3(0, 0, 6.2)));
-    gd.rotation.y = 0;
+    const gd = new THREE.Mesh(discGeo, makeTurbine(9));
+    gd.position.copy(pos).add(new THREE.Vector3(0, 0, 6.25));
+    gd.scale.setScalar(0.52);
+    root.add(gd);
     nozzles.push({ position: pos.clone().add(new THREE.Vector3(0, 0, 6.45)), radius: 0.48, main: false });
     // Pylon joining nacelle to wing/body
     const pylon = new THREE.BoxGeometry(1.2, 0.12, 2.4);
@@ -182,11 +224,15 @@ export function buildShipModel(): ShipModelParts {
     add(ns, stripMaterial, new THREE.Vector3((2.35 + 0.64) * side, -0.12, 3.4));
   }
   // Main engine housing at the tail
-  const mainHousing = lathe([[0.95, -5.4], [1.05, -5.9], [1.02, -6.7], [0.86, -6.8]], 40, 1.15, 0.62);
+  const mainHousing = lathe([[0.95, -5.4], [1.05, -5.9], [1.02, -6.7], [0.86, -6.8]], 10, 1.15, 0.62);
   add(mainHousing, dark);
-  const mainGlow = new THREE.CircleGeometry(0.82, 40);
-  mainGlow.scale(1.15, 0.62, 1);
-  add(mainGlow, nozzleGlowMaterial, new THREE.Vector3(0, 0, 6.5));
+  const mainGlow = new THREE.Mesh(discGeo, makeTurbine(13));
+  mainGlow.position.set(0, 0, 6.55);
+  mainGlow.scale.set(0.92, 0.62, 1);
+  root.add(mainGlow);
+  // recessed glow behind the turbines keeps the nozzle interiors lit
+  const backGlow = new THREE.CircleGeometry(0.7, 20);
+  add(backGlow, nozzleGlowMaterial, new THREE.Vector3(0, 0, 6.35)).scale.set(1.2, 0.8, 1);
   nozzles.push({ position: new THREE.Vector3(0, 0, 6.75), radius: 0.68, main: true });
 
   // ---- Canted twin fins ----
@@ -199,6 +245,18 @@ export function buildShipModel(): ShipModelParts {
     fin.rotation.z = side * -0.38;
     const tipLight = new THREE.SphereGeometry(0.06, 8, 6);
     add(tipLight, stripMaterial, new THREE.Vector3(0.62 * side + side * 0.75, 2.25, 5.75));
+  }
+
+  // ---- Blade fins: forward canards and long swept stabiliser blades ----
+  for (const side of [1, -1] as const) {
+    const canard = extrudeShape([[0, 0], [1.9 * side, 1.1], [2.1 * side, 1.45], [0.2 * side, 1.2]].map(([x, z]) => [x, z] as [number, number]), 0.06, 0.02);
+    canard.rotateX(Math.PI / 2);
+    const cm = add(canard, dark, new THREE.Vector3(0.75 * side, 0.05, -4.4));
+    cm.rotation.z = side * 0.12;
+    const blade = extrudeShape([[0, 0], [3.2 * side, 3.6], [3.5 * side, 4.4], [0.4 * side, 1.4]].map(([x, z]) => [x, z] as [number, number]), 0.05, 0.02);
+    blade.rotateX(Math.PI / 2);
+    const bm = add(blade, wingMat, new THREE.Vector3(6.6 * side, -0.35, 3.2));
+    bm.rotation.z = side * 0.55;
   }
 
   // ---- Greebles (merged for a single draw call) ----
@@ -248,5 +306,5 @@ export function buildShipModel(): ShipModelParts {
   makeNav(new THREE.Vector3(0, 0.95, 4.9), new THREE.Color(8, 8, 8), 0.3, 1.2, true);
   makeNav(new THREE.Vector3(0, -0.55, -5.0), new THREE.Color(8, 8, 8), 0.9, 1.2, true);
 
-  return { root, nozzles, navLights, stripMaterial, nozzleGlowMaterial, disposables };
+  return { root, turbines, nozzles, navLights, stripMaterial, nozzleGlowMaterial, disposables };
 }

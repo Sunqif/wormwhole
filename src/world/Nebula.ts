@@ -64,9 +64,9 @@ export class Nebula {
             float n2 = fbm3(q * 3.1 + 7.0);
             float shape = smoothstep(1.0, 0.15, r + n * 0.45);
             float dens = clamp(n * 0.9 + 0.35, 0.0, 1.0) * shape;
-            float filaments = pow(1.0 - abs(n2), 8.0) * shape;
+            float filaments = smoothstep(0.15, 0.7, n2) * shape;
             vec3 col = mix(uC1, uC2, clamp(n2 + 0.5, 0.0, 1.0));
-            vec3 outc = col * (dens * 0.22 + filaments * 0.22) * uOpacity;
+            vec3 outc = col * (dens * 0.13 + filaments * 0.06) * uOpacity;
             gl_FragColor = vec4(outc, 1.0);
           }
         `,

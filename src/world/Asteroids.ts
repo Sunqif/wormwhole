@@ -148,12 +148,15 @@ export class AsteroidField {
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
   }
 
-  /** Nearest asteroid surface distance (approx) for HUD proximity warnings. */
-  nearestDistance(p: THREE.Vector3): number {
+  /** Nearest asteroid (approximate surface distance); writes its centre into `outPos`. */
+  nearest(p: THREE.Vector3, outPos: THREE.Vector3): number {
     let best = Infinity;
     for (const rock of this.rocks) {
-      const d = rock.pos.distanceTo(p) - rock.scale;
-      if (d < best) best = d;
+      const d = rock.pos.distanceTo(p) - rock.scale * 1.1;
+      if (d < best) {
+        best = d;
+        outPos.copy(rock.pos);
+      }
     }
     return best;
   }

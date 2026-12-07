@@ -50,6 +50,7 @@ export class EngineTrail {
         uniform float uTime, uLife, uPixelRatio;
         varying float vLife;
         varying float vSeed;
+        varying float vNear;
         void main() {
           float age = uTime - aBirth;
           float life = age / (uLife * (0.6 + aSeed * 0.6));
@@ -60,8 +61,11 @@ export class EngineTrail {
           vec3 p = position + aVel * (1.0 - exp(-k * age)) / k;
           vec4 mv = viewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          float size = mix(0.35, 2.4, clamp(life, 0.0, 1.0)) * (0.6 + aSeed * 0.8);
-          gl_PointSize = (life < 0.0 || life > 1.0) ? 0.0 : size * uPixelRatio * 300.0 / max(-mv.z, 0.5);
+          float size = mix(0.25, 1.6, clamp(life, 0.0, 1.0)) * (0.6 + aSeed * 0.8);
+          // fade out particles that pass the camera so they never become screen-sized sprites
+          vNear = smoothstep(3.0, 14.0, -mv.z);
+          float px = size * uPixelRatio * 300.0 / max(-mv.z, 0.5);
+          gl_PointSize = (life < 0.0 || life > 1.0 || vNear <= 0.0) ? 0.0 : min(px, 48.0 * uPixelRatio);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -69,13 +73,14 @@ export class EngineTrail {
         uniform float uIntensity;
         varying float vLife;
         varying float vSeed;
+        varying float vNear;
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float d = dot(p, p);
           if (d > 1.0 || vLife > 1.0 || vLife < 0.0) discard;
           float a = exp(-d * 3.5) * pow(1.0 - vLife, 2.2);
           vec3 c = mix(uColorA, uColorB, smoothstep(0.0, 0.45, vLife));
-          gl_FragColor = vec4(c * a * 0.35 * uIntensity, 1.0);
+          gl_FragColor = vec4(c * a * 0.22 * uIntensity * vNear, 1.0);
         }
       `,
     });

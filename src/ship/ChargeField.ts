@@ -14,7 +14,7 @@ export class ChargeField {
   private readonly shieldGeo = new THREE.SphereGeometry(1, 64, 32);
   private readonly shield: THREE.Mesh;
 
-  constructor(count = 2200) {
+  constructor(count = 1200) {
     const r = rng(77);
     const dir = new Float32Array(count * 3);
     const params = new Float32Array(count * 3);
@@ -63,7 +63,7 @@ export class ChargeField {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float d = dot(p, p);
           if (d > 1.0 || vA <= 0.001) discard;
-          gl_FragColor = vec4(uColor * exp(-d * 4.0) * vA * 1.5, 1.0);
+          gl_FragColor = vec4(uColor * exp(-d * 4.0) * vA * 0.6, 1.0);
         }
       `,
     });
@@ -107,7 +107,7 @@ export class ChargeField {
           float cells = abs(fract(q.x + q.y * 0.5) - 0.5) + abs(fract(q.z - q.y * 0.5) - 0.5);
           float lines = smoothstep(0.08, 0.0, abs(cells - 0.5));
           float n = snoise(vP * 3.0 + vec3(0.0, uTime * 1.5, 0.0)) * 0.5 + 0.5;
-          float a = (f * 0.9 + lines * 0.25 * n) * uCharge * (0.7 + 0.3 * sin(uTime * 23.0));
+          float a = (f * 0.35 + lines * 0.0 * n) * uCharge * (0.85 + 0.15 * sin(uTime * 23.0));
           gl_FragColor = vec4(uColor * a, 1.0);
         }
       `,

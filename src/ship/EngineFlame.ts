@@ -30,7 +30,7 @@ const FLAME_FRAG = /* glsl */ `
     float fade = pow(1.0 - along, 1.4 + (1.0 - uThrottle) * 1.5);
     float i = body * fade * (0.55 + 0.45 * n) * mix(1.0, diamonds, 0.35 * uCore);
     vec3 col = mix(uColor, uHot, pow(fade, 3.0) * uCore + uWarp * 0.4);
-    gl_FragColor = vec4(col * i * (0.3 + uThrottle * 1.0), 1.0);
+    gl_FragColor = vec4(col * i * (0.22 + uThrottle * 0.75), 1.0);
   }
 `;
 
@@ -85,7 +85,7 @@ export class EngineFlame {
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uSize: { value: radius * 4 }, uIntensity: { value: 1 }, uColor: { value: new THREE.Color(0.5, 0.85, 1.6) } },
+      uniforms: { uSize: { value: radius * 2.4 }, uIntensity: { value: 1 }, uColor: { value: new THREE.Color(0.45, 0.75, 1.3) } },
       vertexShader: /* glsl */ `
         uniform float uSize;
         varying vec2 vUv;
@@ -118,15 +118,15 @@ export class EngineFlame {
   /** throttle 0..1.5 (boost), charge 0..1, warp 0..1 */
   setState(throttle: number, charge: number, warp: number): void {
     const t = Math.max(0.05, throttle);
-    const len = this.baseLength * (0.35 + t * 1.2 + warp * 2.5);
+    const len = this.baseLength * (0.3 + t * 0.95 + warp * 2.2);
     const r = this.radius;
-    this.core.scale.set(r * 0.55, r * 0.55, len * 0.6);
-    this.plume.scale.set(r * (1.0 + charge * 0.3), r * (1.0 + charge * 0.3), len);
+    this.core.scale.set(r * 0.42, r * 0.42, len * 0.55);
+    this.plume.scale.set(r * (0.8 + charge * 0.3), r * (0.8 + charge * 0.3), len);
     for (const m of [this.coreMat, this.plumeMat]) {
       m.uniforms.uThrottle.value = Math.min(1.5, t + charge * 0.6);
       m.uniforms.uWarp.value = warp;
     }
-    this.glowMat.uniforms.uIntensity.value = 0.25 + t * 0.45 + charge * 1.2 + warp * 0.8;
+    this.glowMat.uniforms.uIntensity.value = 0.18 + t * 0.3 + charge * 1.0 + warp * 0.6;
   }
 
   update(time: number): void {

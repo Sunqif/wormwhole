@@ -58,11 +58,10 @@ export class SkyDome {
 
           // Nebula clouds: ridged structure with soft edges.
           float neb = smoothstep(0.0, 0.75, n1 + 0.25 * n2) ;
-          float ridge = 1.0 - abs(n2);
-          ridge = pow(ridge, 6.0);
+          float ridge = smoothstep(0.2, 0.9, n1) * 0.5;
           vec3 nebCol = mix(uNebA, uNebB, clamp(n2 * 0.8 + 0.5, 0.0, 1.0));
           vec3 col = uBase;
-          col += nebCol * (neb * 0.55 + ridge * neb * 0.6) * uDensity;
+          col += nebCol * (neb * 0.42 + ridge * neb * 0.35) * uDensity;
 
           // Galactic band with dark dust lanes.
           float dust = smoothstep(0.05, 0.55, n3 * 0.6 + n2 * 0.6);

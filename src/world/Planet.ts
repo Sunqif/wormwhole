@@ -84,9 +84,17 @@ export class Planet {
             albedo = mix(albedo, uC * 1.2, st * 0.8);
           } else if (uKind < 1.5) {
             float h = fbm5(p * 2.5 + vec3(uSeed));
-            float craters = smoothstep(0.55, 0.6, fbm3(p * 8.0 - vec3(uSeed)));
-            albedo = mix(uA, uB, smoothstep(-0.3, 0.4, h));
-            albedo = mix(albedo, uC, craters * 0.5);
+            float maria = smoothstep(0.05, 0.35, fbm3(p * 1.3 + vec3(uSeed * 0.3)));
+            // crater rims: ring-shaped bright edges around dark floors at two scales
+            float c1 = fbm3(p * 7.0 - vec3(uSeed));
+            float c2 = fbm3(p * 19.0 + vec3(uSeed));
+            float floor1 = smoothstep(0.42, 0.5, c1);
+            float rim1 = smoothstep(0.3, 0.42, c1) * (1.0 - floor1);
+            float rim2 = smoothstep(0.35, 0.45, c2) * (1.0 - smoothstep(0.45, 0.55, c2));
+            albedo = mix(uB, uA, smoothstep(-0.3, 0.45, h));
+            albedo = mix(albedo, uC, maria * 0.55);
+            albedo = mix(albedo, uC * 0.9, floor1 * 0.5);
+            albedo += uB * (rim1 * 0.25 + rim2 * 0.15);
           } else if (uKind < 2.5) {
             float h = fbm5(p * 2.2 + vec3(uSeed));
             float land = smoothstep(0.02, 0.08, h);
