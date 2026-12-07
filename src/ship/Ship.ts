@@ -41,6 +41,8 @@ export class Ship {
   private readonly baseNozzle = new THREE.Color();
   private trailIntensity = 1;
 
+  private envTarget?: THREE.WebGLRenderTarget;
+
   constructor() {
     this.parts = buildShipModel();
     this.body.add(this.parts.root);
@@ -138,7 +140,7 @@ export class Ship {
     const pulse = 1 + this.charge * (0.8 + 0.6 * Math.sin(time * 18)) + this.warp * 0.8;
     this.parts.stripMaterial.color.copy(this.baseStrip).multiplyScalar(pulse);
     this.parts.nozzleGlowMaterial.color.copy(this.baseNozzle).multiplyScalar(0.4 + thr * 0.7 + this.charge * 1.2 + this.warp * 0.5);
-    this.light.intensity = (25 + thr * 60 * (1 + sup) + this.charge * 160 + this.warp * 120) * (1 - wd * 0.75);
+    this.light.intensity = (25 + thr * 60 * (1 + sup) + this.charge * 160 + this.warp * 120) * (1 - wd * 0.75) * 0.5;
     for (const t of this.parts.turbines) {
       t.uniforms.uTime.value = time;
       t.uniforms.uPower.value = Math.min(1.5, thr + this.charge * 0.8 + this.warp * 0.5) * (1 - wd * 0.8);
@@ -191,7 +193,25 @@ export class Ship {
     for (const v of m.vents) v.pivot.rotation.z += (v.side * 0.75 * sup * (1 - wd) - v.pivot.rotation.z) * k;
   }
 
+  /**
+   * Gives the hull its own soft studio reflections: polished metal reads as metal only when it has
+   * something bright to reflect, and deep space alone is nearly black. The ship takes ownership of
+   * the render target and frees it in dispose().
+   */
+  setReflections(target: THREE.WebGLRenderTarget): void {
+    this.envTarget?.dispose();
+    this.envTarget = target;
+    for (const d of this.parts.disposables) {
+      if (d instanceof THREE.MeshStandardMaterial) {
+        d.envMap = target.texture;
+        d.envMapIntensity *= 0.8;
+        d.needsUpdate = true;
+      }
+    }
+  }
+
   dispose(): void {
+    this.envTarget?.dispose();
     for (const d of this.parts.disposables) d.dispose();
     for (const f of this.flames) f.dispose();
     this.exhaust.dispose();

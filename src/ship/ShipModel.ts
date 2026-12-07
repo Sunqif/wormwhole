@@ -193,7 +193,7 @@ function facetLoft(keys: LoftKey[], section: (w: number, t: number, b: number) =
  * size(u) gives [half-width along the side axis, half-height along the up axis]; exp < 2 makes
  * knife-edged lens sections, exp > 2 boxy ones.
  */
-function sweep(pts: THREE.Vector3[], size: (u: number) => [number, number], up: THREE.Vector3, segs: number, radial: number, exp = 2, closed = false): THREE.BufferGeometry {
+function sweep(pts: THREE.Vector3[], size: (u: number) => [number, number], up: THREE.Vector3, segs: number, radial: number, exp = 2, closed = false, hard = false): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(pts, closed, 'centripetal');
   const rings = closed ? segs : segs + 1;
   const pos: number[] = [];
@@ -219,29 +219,44 @@ function sweep(pts: THREE.Vector3[], size: (u: number) => [number, number], up: 
       pos.push(P.x + S.x * x + U.x * y, P.y + S.y * x + U.y * y, P.z + S.z * x + U.z * y);
     }
   }
+  // outward winding?
+  const v = (k: number) => new THREE.Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]);
+  const mid = Math.floor(segs / 2);
+  const A = v(mid * radial), B = v(mid * radial + 1), C = v(((mid + 1) % rings) * radial);
+  const flip = B.clone().sub(A).cross(C.clone().sub(A)).dot(A.clone().sub(centers[mid])) < 0;
+  const out: number[] = [];
   const idx: number[] = [];
-  for (let i = 0; i < segs; i++) {
-    const i2 = (i + 1) % rings;
+  const quad = (a: number, b: number, c: number, d: number) => {
+    if (flip) idx.push(a, c, b, b, c, d);
+    else idx.push(a, b, c, b, d, c);
+  };
+  if (!hard) {
+    out.push(...pos);
+    for (let i = 0; i < segs; i++) {
+      const i2 = (i + 1) % rings;
+      for (let j = 0; j < radial; j++) {
+        const j2 = (j + 1) % radial;
+        quad(i * radial + j, i * radial + j2, i2 * radial + j, i2 * radial + j2);
+      }
+    }
+  } else {
+    // every face of the section gets its own vertices: razor edges along the length
     for (let j = 0; j < radial; j++) {
       const j2 = (j + 1) % radial;
-      const a = i * radial + j, b = i * radial + j2, c = i2 * radial + j, d = i2 * radial + j2;
-      idx.push(a, b, c, b, d, c);
-    }
-  }
-  // make the winding face outward
-  const m = Math.floor(segs / 2) * radial;
-  const v = (k: number) => new THREE.Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]);
-  const A = v(m), B = v(m + 1), C = v(m + radial);
-  const n = B.clone().sub(A).cross(C.clone().sub(A));
-  if (n.dot(A.clone().sub(centers[Math.floor(segs / 2)])) < 0) {
-    for (let k = 0; k < idx.length; k += 3) {
-      const t = idx[k + 1];
-      idx[k + 1] = idx[k + 2];
-      idx[k + 2] = t;
+      const base = out.length / 3;
+      for (let i = 0; i < rings; i++) {
+        const a = (i * radial + j) * 3;
+        const b = (i * radial + j2) * 3;
+        out.push(pos[a], pos[a + 1], pos[a + 2], pos[b], pos[b + 1], pos[b + 2]);
+      }
+      for (let i = 0; i < segs; i++) {
+        const i2 = (i + 1) % rings;
+        quad(base + i * 2, base + i * 2 + 1, base + i2 * 2, base + i2 * 2 + 1);
+      }
     }
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
   return g;
@@ -262,9 +277,8 @@ function addDetail(mat: THREE.MeshPhysicalMaterial, kind: 'etch' | 'weave', amp:
       kind === 'etch'
         ? `float detailH(vec3 p) { return dn(p * 6.0) * 0.6 + dn(p * 17.0) * 0.4; }`
         : `float detailH(vec3 p) {
-             vec3 q = p * 30.0;
-             float w = abs(sin(q.x + q.z)) * abs(sin(q.y - q.z * 0.7 + q.x * 0.3));
-             return mix(w, dn(p * 14.0), 0.35);
+             float g = abs(sin(p.z * 72.0));
+             return mix(g, dn(p * 8.0), 0.2);
            }`;
     sh.fragmentShader = sh.fragmentShader
       .replace(
@@ -284,10 +298,10 @@ function addDetail(mat: THREE.MeshPhysicalMaterial, kind: 'etch' | 'weave', amp:
         `#include <color_fragment>
         float dFade = 1.0 - smoothstep(14.0, 48.0, length(vViewPosition));
         float dH = detailH(vDetP);
-        diffuseColor.rgb *= mix(1.0, ${kind === 'etch' ? '0.9 + 0.18 * dH' : '0.7 + 0.6 * dH'}, dFade);`,
+        diffuseColor.rgb *= mix(1.0, ${kind === 'etch' ? '0.97 + 0.06 * dH' : '0.72 + 0.4 * dH'}, dFade);`,
       )
       .replace(
-        '#include <normal_fragment_maps>',
+        amp > 0 ? '#include <normal_fragment_maps>' : '#include <__none__>',
         `#include <normal_fragment_maps>
         {
           vec2 dHd = vec2(dFdx(dH), dFdy(dH)) * ${amp.toFixed(3)} * dFade;
@@ -304,7 +318,7 @@ function addDetail(mat: THREE.MeshPhysicalMaterial, kind: 'etch' | 'weave', amp:
       sh.fragmentShader = sh.fragmentShader.replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += vec3(0.03, 0.12, 0.26) * pow(1.0 - dH, 5.0) * dFade;`,
+        totalEmissiveRadiance += vec3(0.01, 0.035, 0.08) * pow(1.0 - dH, 8.0) * dFade;`,
       );
     }
   };
@@ -356,13 +370,18 @@ export function buildShipModel(): ShipModelParts {
   const root = new THREE.Group();
   root.name = 'ShipModel';
 
+  // polished champagne titanium with a faint thin-film sheen
   const hull = new THREE.MeshPhysicalMaterial({
-    color: 0xd9dde2,
-    metalness: 0.35,
-    roughness: 0.36,
-    clearcoat: 0.8,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 1.3,
+    color: 0xd2ccc3,
+    metalness: 0.88,
+    roughness: 0.32,
+    clearcoat: 0.35,
+    clearcoatRoughness: 0.22,
+    iridescence: 0.3,
+    iridescenceIOR: 1.35,
+    iridescenceThicknessMinimum: 120,
+    iridescenceThicknessMaximum: 420,
+    envMapIntensity: 1.5,
   });
   const dark = new THREE.MeshPhysicalMaterial({
     color: 0x1d2128,
@@ -398,15 +417,18 @@ export function buildShipModel(): ShipModelParts {
     envMapIntensity: 2.4,
     iridescence: 0.8,
     iridescenceIOR: 1.5,
-    iridescenceThicknessRange: [200, 600],
+    iridescenceThicknessMinimum: 200,
+    iridescenceThicknessMaximum: 600,
   });
   const intakeDark = new THREE.MeshBasicMaterial({ color: 0x030405 });
   const stripMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.9, 1.6) });
   const nozzleGlowMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 3.5, 6.0), side: THREE.DoubleSide });
-  disposables.push(hull, dark, graphite, nozzleMetal, glass, intakeDark, stripMaterial, nozzleGlowMaterial);
-  addDetail(hull, 'etch', 0.03);
-  addDetail(graphite, 'weave', 0.035);
-  addDetail(dark, 'weave', 0.035);
+  const gold = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 1.55, 0.5) });
+  const windowLight = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 2.0, 0.85) });
+  disposables.push(hull, dark, graphite, nozzleMetal, glass, intakeDark, stripMaterial, nozzleGlowMaterial, gold, windowLight);
+  addDetail(hull, 'etch', 0);
+  addDetail(graphite, 'weave', 0.012);
+  addDetail(dark, 'weave', 0.012);
 
   const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = root, pos?: [number, number, number]): THREE.Mesh => {
     const m = new THREE.Mesh(geo, mat);
@@ -439,13 +461,50 @@ export function buildShipModel(): ShipModelParts {
   /** A glowing line along a curve. */
   const up = new THREE.Vector3(0, 1, 0);
   /** A swept blade or rib. */
-  const blade = (parent: THREE.Object3D, pts: THREE.Vector3[], size: (u: number) => [number, number], mat: THREE.Material, axis = up, exp = 1.35, segs = 64) =>
-    mesh(sweep(pts, size, axis, segs, 16, exp), mat, parent);
+  /** A swept blade with a faceted hexagonal section: crisp ridge and bevel highlights. */
+  const blade = (parent: THREE.Object3D, pts: THREE.Vector3[], size: (u: number) => [number, number], mat: THREE.Material, axis = up, _exp = 1, segs = 64) =>
+    mesh(sweep(pts, size, axis, segs, 6, 1, false, true), mat, parent);
+  /** A long armour plate pointed at both ends, laid along a surface (axis = the surface normal). */
+  const dagger = (parent: THREE.Object3D, pts: THREE.Vector3[], W: number, H: number, axis: THREE.Vector3, mat: THREE.Material = hull, a = 0.22, b = 0.3) =>
+    mesh(
+      sweep(pts, (u) => {
+        const k = Math.min(1, u / a, (1 - u) / b);
+        return [W * Math.max(0.02, k), H * Math.max(0.15, k)];
+      }, axis, 56, 6, 1, false, true),
+      mat,
+      parent,
+    );
+  // instanced micro detail: lit windows and ribbing, collected then built once
+  const windowMats: THREE.Matrix4[] = [];
+  const ribMats: THREE.Matrix4[] = [];
+  let rngState = 7;
+  const rnd = () => ((rngState = (rngState * 16807) % 2147483647) / 2147483647);
+  /** A row of small lit windows along a path, in irregular groups like a real hull. */
+  const windowRow = (at: (z: number) => [THREE.Vector3, THREE.Vector3], z0: number, z1: number, step = 0.11) => {
+    let z = z0;
+    while (z < z1) {
+      const run = 3 + Math.floor(rnd() * 6);
+      for (let k = 0; k < run && z < z1; k++, z += step) {
+        const [p, n] = at(z);
+        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+        windowMats.push(new THREE.Matrix4().compose(p, q, new THREE.Vector3(1, 1, 1)));
+      }
+      z += step * (1 + Math.floor(rnd() * 3));
+    }
+  };
+  /** Fine transverse ribs filling a recessed channel. */
+  const ribRow = (at: (z: number) => [THREE.Vector3, THREE.Vector3], z0: number, z1: number, width: number, step = 0.09) => {
+    for (let z = z0; z < z1; z += step) {
+      const [p, n] = at(z);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n);
+      ribMats.push(new THREE.Matrix4().compose(p, q, new THREE.Vector3(width, 1, 1)));
+    }
+  };
   /** A glowing line that follows a curve and thins toward its end. */
   const glowLine = (parent: THREE.Object3D, pts: THREE.Vector3[], r: number, taper = 0) =>
     mesh(sweep(pts, (u) => [r * (1 - taper * u), r * (1 - taper * u)], up, 48, 6, 2), stripMaterial, parent);
-  const seam = (pts: THREE.Vector3[], r: number) => {
-    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, r, 5, false), stripMaterial);
+  const seam = (pts: THREE.Vector3[], r: number, mat: THREE.Material = stripMaterial) => {
+    mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, r, 5, false), mat);
   };
 
   // ---------------------------------------------------------------- fuselage
@@ -483,17 +542,38 @@ export function buildShipModel(): ShipModelParts {
       const h = fuseAt(z);
       pts.push(new THREE.Vector3(side * (h.w + 0.01), 0.02 * h.t, z));
     }
-    seam(pts, 0.022);
-    // light dashes on the lower bevel, like a jaw line
-    for (const [za, zb] of [[-7.0, -6.25], [-5.95, -4.5], [-3.6, 5.6]]) {
-      const d: THREE.Vector3[] = [];
-      for (let k = 0; k <= 12; k++) {
-        const z = za + ((zb - za) * k) / 12;
-        const h = fuseAt(z);
-        d.push(new THREE.Vector3(side * (0.9 * h.w + 0.012), -0.31 * h.b, z));
-      }
-      glowLine(root, d, 0.02);
-    }
+    seam(pts, 0.02, gold);
+    // the lower bevel: a lit window row in a dark channel, then a long armour plate
+    const bevel = (z: number, f: number, lift: number): [THREE.Vector3, THREE.Vector3] => {
+      const h = fuseAt(z);
+      const a = new THREE.Vector2(h.w, 0.02 * h.t);
+      const b = new THREE.Vector2(0.8 * h.w, -0.62 * h.b);
+      const n = new THREE.Vector3(side * (a.y - b.y), -(a.x - b.x), 0).normalize();
+      const p = new THREE.Vector3(side * (a.x + (b.x - a.x) * f), a.y + (b.y - a.y) * f, z).addScaledVector(n, lift);
+      return [p, n];
+    };
+    windowRow((z) => bevel(z, 0.22, 0.004), -5.6, 5.6);
+    const lp: THREE.Vector3[] = [];
+    for (let z = -7.2; z <= 6.2; z += 1.2) lp.push(bevel(z, 0.62, 0.03)[0]);
+    dagger(root, lp, 0.13, 0.04, bevel(0, 0.62, 0)[1], hull, 0.3, 0.12);
+    // the upper flank: two overlapping armour plates over a ribbed channel
+    const flank = (z: number, f: number, lift: number): [THREE.Vector3, THREE.Vector3] => {
+      const h = fuseAt(z);
+      const a = new THREE.Vector2(0.58 * h.w, 0.74 * h.t);
+      const b = new THREE.Vector2(h.w, 0.02 * h.t);
+      const n = new THREE.Vector3(side * (a.y - b.y), -(a.x - b.x), 0).normalize();
+      if (n.y < 0) n.negate();
+      const p = new THREE.Vector3(side * (a.x + (b.x - a.x) * f), a.y + (b.y - a.y) * f, z).addScaledVector(n, lift);
+      return [p, n];
+    };
+    ribRow((z) => flank(z, 0.5, 0.0), -4.0, 5.8, 0.3);
+    windowRow((z) => flank(z, 0.78, 0.004), -4.4, 5.4, 0.1);
+    const fa: THREE.Vector3[] = [];
+    for (let z = -6.4; z <= -0.6; z += 0.97) fa.push(flank(z, 0.42, 0.035)[0]);
+    dagger(root, fa, 0.17, 0.045, flank(-3, 0.42, 0)[1], hull, 0.35, 0.2);
+    const fb: THREE.Vector3[] = [];
+    for (let z = -2.4; z <= 5.8; z += 1.37) fb.push(flank(z, 0.32, 0.06)[0]);
+    dagger(root, fb, 0.2, 0.05, flank(2, 0.32, 0)[1], hull, 0.25, 0.12);
   }
 
   // ---------------------------------------------------------------- canopy (smooth teardrop, flush in the deck)
@@ -563,6 +643,9 @@ export function buildShipModel(): ShipModelParts {
     mesh(plate(X([[0.9, -4.2], [NX, -1.6], [NX, 6.0], [0.9, 6.3]]), 0.16, 0.04), hull, root, [0, 0.04, 0]);
     mesh(plate(X([[0.9, -4.0], [NX, -1.4], [NX, 6.2], [0.9, 6.4]]), 0.1, 0.02), dark, root, [0, -0.1, 0]);
     bar(root, new THREE.Vector3(side * 1.08, 0.04, -4.05), new THREE.Vector3(side * (NX - 0.35), 0.04, -1.85), 0.04);
+    const stTop = 0.04 + 0.08 + 0.035;
+    dagger(root, [new THREE.Vector3(side * 1.25, stTop + 0.03, -3.4), new THREE.Vector3(side * 1.6, stTop + 0.03, -1.2), new THREE.Vector3(side * 1.62, stTop + 0.03, 2.5), new THREE.Vector3(side * 1.55, stTop + 0.03, 5.8)], 0.18, 0.04, up, hull, 0.3, 0.1);
+    ribRow((z) => [new THREE.Vector3(side * 1.95, stTop, z), up], -0.8, 5.9, 0.26);
   }
 
   // ---------------------------------------------------------------- engines
@@ -678,6 +761,33 @@ export function buildShipModel(): ShipModelParts {
       t.rotateZ(Math.PI / 12);
       mesh(t, stripMaterial, root, [NX * side, NY, z]);
     }
+    // armour plates on the upper-outer facets, lit windows and ribs in between
+    const podAt = (z: number) => {
+      let i = 0;
+      while (i < POD.length - 2 && z > POD[i + 1].z) i++;
+      const f = Math.min(1, Math.max(0, (z - POD[i].z) / (POD[i + 1].z - POD[i].z)));
+      const u = (i + f) / (POD.length - 1);
+      return { w: cr(POD.map((k) => k.w), u), t: cr(POD.map((k) => k.t), u) };
+    };
+    const facetPt = (z: number, deg: number, lift: number): [THREE.Vector3, THREE.Vector3] => {
+      const h = podAt(z);
+      const a = (deg * Math.PI) / 180;
+      const n = new THREE.Vector3(side * Math.cos(a), Math.sin(a), 0);
+      const r = Math.cos(Math.PI / 12);
+      const p = new THREE.Vector3(NX * side + side * Math.cos(a) * h.w * r, NY + Math.sin(a) * (a > 0 ? h.t : h.w) * r, z).addScaledVector(n, lift);
+      return [p, n];
+    };
+    const pa: THREE.Vector3[] = [];
+    for (let z = -1.2; z <= 3.2; z += 1.1) pa.push(facetPt(z, 45, 0.03)[0]);
+    dagger(root, pa, 0.17, 0.045, facetPt(1, 45, 0)[1], hull, 0.3, 0.25);
+    const pb: THREE.Vector3[] = [];
+    for (let z = 4.5; z <= 6.3; z += 0.6) pb.push(facetPt(z, 45, 0.03)[0]);
+    dagger(root, pb, 0.17, 0.045, facetPt(5.4, 45, 0)[1], hull, 0.3, 0.05);
+    const pc: THREE.Vector3[] = [];
+    for (let z = -0.4; z <= 6.2; z += 1.1) pc.push(facetPt(z, -15, 0.03)[0]);
+    dagger(root, pc, 0.16, 0.04, facetPt(3, -15, 0)[1], hull, 0.25, 0.06);
+    windowRow((z) => facetPt(z, 15, 0.004), -0.6, 6.0, 0.1);
+    ribRow((z) => facetPt(z, -45, 0.0), 0.2, 6.1, 0.28);
     // glowing crease along the top of the nacelle
     bar(root, new THREE.Vector3(NX * side, NY + 0.62, -0.6), new THREE.Vector3(NX * side, NY + 0.78, 3.2), 0.035);
     engine(NX * side, NY, 6.4, 0.78, 12);
@@ -834,6 +944,16 @@ export function buildShipModel(): ShipModelParts {
   mesh(merged, dark);
 
   makeNav(root, [0, -fuseAt(-2.0).b - 0.04, -2.0], new THREE.Color(8, 8, 8), 0.6, 1.2, true);
+
+  const winGeo = new THREE.BoxGeometry(0.03, 0.012, 0.065);
+  const wins = new THREE.InstancedMesh(winGeo, windowLight, windowMats.length);
+  windowMats.forEach((m, i) => wins.setMatrixAt(i, m));
+  root.add(wins);
+  const ribGeo = new THREE.BoxGeometry(1, 0.03, 0.035);
+  const ribs = new THREE.InstancedMesh(ribGeo, dark, ribMats.length);
+  ribMats.forEach((m, i) => ribs.setMatrixAt(i, m));
+  root.add(ribs);
+  disposables.push(winGeo, ribGeo, { dispose: () => { wins.dispose(); ribs.dispose(); } });
 
   return {
     root,

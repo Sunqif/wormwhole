@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createStudioScene } from './ship/studioEnv';
 import { Engine, type FrameInfo } from './core/Engine';
 import { Input } from './core/Input';
 import { CameraRig } from './core/CameraRig';
@@ -113,6 +114,11 @@ export class App implements SequenceHost {
       await step(0.58, bi('组装飞船', 'ASSEMBLING SPACECRAFT'));
       this.ship = new Ship();
       this.ship.setEngineColor(new THREE.Color(0.45, 0.75, 1.0));
+      {
+        const studio = createStudioScene();
+        this.ship.setReflections(this.pmrem.fromScene(studio.scene, 0.02));
+        studio.dispose();
+      }
       this.wormhole = new Wormhole();
       this.dust = new SpaceDust();
       this.warpStreaks = new WarpStreaks();
