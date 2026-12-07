@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { Phase, PhaseTimeline, type TimelineEvent } from './PhaseTimeline';
 import type { Ship } from '../ship/Ship';
 import type { Wormhole } from '../wormhole/Wormhole';
-import type { Tunnel } from '../wormhole/Tunnel';
 import type { CameraRig } from '../core/CameraRig';
 import { clamp, damp, easeInCubic, easeInOutCubic, easeOutCubic, lerp, smoothstep } from '../utils/math';
 
@@ -19,20 +18,27 @@ export interface FxState {
   aberration: number;
   letterbox: number;
   warpTint: number;
-  tunnelExit: number;
-  tunnelStretch: number;
-  tunnelIntensity: number;
-  inTunnel: boolean;
+  /** Loudness/energy of the light-speed transit (drives the audio layer). */
+  transitIntensity: number;
+  /** In the light-speed transit (phase E). */
+  inTransit: boolean;
+  /** Space compression: speed as a fraction of c for the relativistic aberration of the sky. */
+  beta: number;
+  /** 0..1 radial smear of the background along the compression flow. */
+  smear: number;
   countdown: number | null;
 }
 
 export interface SequenceHost {
-  /** Universe-swap request at the end of the tunnel. Must place the wormhole at the new exit. */
-  arriveInNextUniverse(): { wormholePos: THREE.Vector3; exitDir: THREE.Vector3; vistaDir: THREE.Vector3 };
+  /**
+   * Universe swap as the ship crosses the throat: activate the other universe and place its
+   * wormhole at the exit. The light-speed transit then runs through that universe's real space.
+   */
+  enterNextUniverse(): { wormholePos: THREE.Vector3; exitDir: THREE.Vector3; vistaDir: THREE.Vector3 };
   onPhaseEnter(phase: Phase): void;
   onSequenceFinished(): void;
-  /** Called when the ship/camera enter the bridge so the host can switch render scenes. */
-  setTunnelMode(on: boolean): void;
+  /** Transit on/off: hide the wormhole, lens off (aberration only); `captureAt` re-probes the sky there. */
+  setTransitMode(on: boolean, captureAt?: THREE.Vector3): void;
   cue(name: 'countdown' | 'flashIn' | 'flashOut', value?: number): void;
 }
 
@@ -40,11 +46,16 @@ export type SequenceMode = 'demo' | 'player';
 
 export const APPROACH_DISTANCE = 1700;
 const OPEN_RADIUS = 560;
+/** Ship speed (units/s) when the transit hands over to the arrival deceleration. */
+const HANDOVER_SPEED = 1530;
+/** Cruise speed early in the transit: the light-speed look comes from aberration and streaks. */
+const TRANSIT_SPEED = 420;
+/** Seconds over which the transit speed ramps up to the handover speed. */
+const TRANSIT_RAMP = 3.5;
 const DORMANT_RADIUS = 150;
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
-const _v3 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -68,7 +79,6 @@ export class WarpSequence {
 
   private readonly ship: Ship;
   private readonly wormhole: Wormhole;
-  private readonly tunnel: Tunnel;
   private readonly rig: CameraRig;
   private readonly host: SequenceHost;
 
@@ -79,16 +89,16 @@ export class WarpSequence {
   private readonly exitDir = new THREE.Vector3(0, 0, -1);
   private readonly vistaDir = new THREE.Vector3(0, 0, -1);
   private readonly wormPos = new THREE.Vector3();
-  private tunnelU0 = 0;
+  private readonly transitStart = new THREE.Vector3();
+  private readonly transitEnd = new THREE.Vector3();
   private speedNow = 0;
   private lastCountdown = -1;
   private openRadiusStart = DORMANT_RADIUS;
   private flashOutCued = false;
 
-  constructor(ship: Ship, wormhole: Wormhole, tunnel: Tunnel, rig: CameraRig, host: SequenceHost) {
+  constructor(ship: Ship, wormhole: Wormhole, rig: CameraRig, host: SequenceHost) {
     this.ship = ship;
     this.wormhole = wormhole;
-    this.tunnel = tunnel;
     this.rig = rig;
     this.host = host;
   }
@@ -106,10 +116,10 @@ export class WarpSequence {
       aberration: 0.0007,
       letterbox: 0,
       warpTint: 0,
-      tunnelExit: 0,
-      tunnelStretch: 1,
-      tunnelIntensity: 1,
-      inTunnel: false,
+      transitIntensity: 1,
+      inTransit: false,
+      beta: 0,
+      smear: 0,
       countdown: null,
     };
   }
@@ -145,7 +155,7 @@ export class WarpSequence {
   stop(): void {
     this.timeline.stop();
     Object.assign(this.fx, WarpSequence.idleFx());
-    this.host.setTunnelMode(false);
+    this.host.setTransitMode(false);
   }
 
   private handleEvents(events: TimelineEvent[]): void {
@@ -175,34 +185,44 @@ export class WarpSequence {
         this.openRadiusStart = this.wormhole.radius;
         break;
       case Phase.Tunnel: {
-        const fwd = this.ship.getForward(_v);
-        this.tunnel.place(this.wormPos, fwd);
-        this.tunnelU0 = 400 / this.tunnel.curve.getLength();
-        this.host.setTunnelMode(true);
-        this.fx.inTunnel = true;
+        // Across the throat: from here on the ship flies through the destination's real space at
+        // light speed, straight toward the exit point, with the whole vista ahead of it.
+        const info = this.host.enterNextUniverse();
+        this.wormPos.copy(info.wormholePos);
+        this.exitDir.copy(info.exitDir).normalize();
+        this.vistaDir.copy(info.vistaDir).normalize();
+        const dur = this.timeline.duration;
+        const dist = this.transitDistance(dur);
+        this.transitEnd.copy(this.wormPos).addScaledVector(this.exitDir, OPEN_RADIUS * 0.55);
+        this.transitStart.copy(this.transitEnd).addScaledVector(this.exitDir, -dist);
+        lookQuat(this.transitStart, _v2.copy(this.transitStart).add(this.exitDir), _up, _q);
+        this.ship.teleport(this.transitStart, _q);
+        this.ship.group.updateMatrixWorld(true);
+        this.ship.getForward(this.ship.forward);
+        this.ship.bank = 0;
+        this.ship.velocity.copy(this.exitDir).multiplyScalar(this.transitSpeed(0, dur));
+        // probe the sky where the deceleration plays out, where the view is sharpest
+        this.host.setTransitMode(true, _v.copy(this.transitEnd).addScaledVector(this.exitDir, 700));
+        this.fx.inTransit = true;
+        this.transitCamera();
+        this.rig.snap();
+        this.captureStart();
         this.flashOutCued = false;
         break;
       }
       case Phase.Arrival: {
-        this.host.setTunnelMode(false);
-        this.fx.inTunnel = false;
-        const info = this.host.arriveInNextUniverse();
-        this.wormPos.copy(info.wormholePos);
-        this.exitDir.copy(info.exitDir).normalize();
-        this.vistaDir.copy(info.vistaDir).normalize();
-        // Emerge just inside the throat, flying out along the exit axis.
-        const startPos = _v.copy(this.wormPos).addScaledVector(this.exitDir, OPEN_RADIUS * 0.55);
-        lookQuat(startPos, _v2.copy(startPos).add(this.exitDir), _up, _q);
-        this.ship.teleport(startPos, _q);
-        this.ship.velocity.copy(this.exitDir).multiplyScalar(1500);
+        // Seamless hand-over: same position, heading, speed and camera as the end of the transit.
+        this.host.setTransitMode(false);
+        this.fx.inTransit = false;
+        this.ship.group.position.copy(this.transitEnd);
+        lookQuat(this.transitEnd, _v2.copy(this.transitEnd).add(this.exitDir), _up, _q);
+        this.ship.group.quaternion.copy(_q);
+        this.ship.velocity.copy(this.exitDir).multiplyScalar(this.handoverSpeed());
         this.ship.group.updateMatrixWorld(true);
         this.ship.getForward(this.ship.forward);
         this.wormhole.radius = OPEN_RADIUS;
         this.wormhole.openness = 1;
         this.wormhole.reveal = 1;
-        this.rig.chase(this.ship, { back: 16, height: 3.5 });
-        this.rig.desiredFov = 100;
-        this.rig.snap();
         this.captureStart();
         break;
       }
@@ -218,7 +238,7 @@ export class WarpSequence {
 
   private finish(): void {
     Object.assign(this.fx, WarpSequence.idleFx());
-    this.host.setTunnelMode(false);
+    this.host.setTransitMode(false);
     this.host.onSequenceFinished();
   }
 
@@ -253,6 +273,8 @@ export class WarpSequence {
     const toW = _v.copy(this.wormPos).sub(s.group.position);
     const dist = toW.length();
     fx.countdown = null;
+    fx.beta = 0;
+    fx.smear = 0;
     s.charge = 0;
     s.warp = 0;
     rig.shake = 0;
@@ -395,50 +417,42 @@ export class WarpSequence {
         fx.lensStrength = 1.8 + tear * 0.4;
         fx.letterbox = 1;
         fx.warpTint = tau * 0.15;
+        fx.beta = 0.32 * tau * tau;
+        fx.smear = 0.4 * tau;
         break;
       }
       case Phase.Tunnel: {
-        // E — inside the bridge. The ship holds a rock-steady attitude along the tube and the
-        // camera is locked rigidly to it: the ship stays still in frame while space rushes past.
+        // E — light-speed transit through real space. The ship holds a dead-steady line and the
+        // camera rides rigidly behind it; speed reads from the compressed sky and streaming stars.
         const dur = this.timeline.duration;
-        const u = lerp(this.tunnelU0, 0.985, t / dur);
-        const L = this.tunnel.curve.getLength();
-        this.tunnel.sample(u, _v2, _v);
-        const tangent = _v.clone();
-        this.prevPos.copy(s.group.position);
-        s.group.position.copy(_v2);
-        // parallel-transport the current up vector: no roll, no wobble
-        const upv = _v2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
-        lookQuat(s.group.position, _v3.copy(s.group.position).add(tangent), upv, _q);
+        const v = this.transitSpeed(t, dur);
+        this.speedNow = this.handoverSpeed();
+        s.velocity.copy(this.exitDir).multiplyScalar(v);
+        s.group.position.addScaledVector(s.velocity, dt);
+        lookQuat(s.group.position, _v2.copy(s.group.position).add(this.exitDir), _up, _q);
         s.group.quaternion.slerp(_q, damp(5, dt));
         s.getForward(s.forward);
-        this.speedNow = (L * (0.985 - this.tunnelU0)) / dur;
-        s.velocity.copy(tangent).multiplyScalar(this.speedNow);
         s.warp = 1;
         s.throttle = 1.0;
         s.bank *= 1 - damp(3, dt);
         s.pitchLean = 0;
-        const camUp = _v2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
-        rig.desiredPos.copy(s.group.position).addScaledVector(s.forward, -25 * rig.distance).addScaledVector(camUp, 6.2 * Math.sqrt(rig.distance));
-        rig.desiredLook.copy(s.group.position).addScaledVector(s.forward, 80).addScaledVector(camUp, 1.0);
-        rig.desiredUp.copy(camUp);
-        rig.posLambda = 24;
-        rig.desiredFov = 90;
+        this.transitCamera();
         // only a fine, high-frequency drive vibration
-        rig.shake = 0.035;
-        const inFlash = 1 - smoothstep(0, 0.7, t);
-        const outFlash = smoothstep(dur - 0.5, dur, t);
+        rig.shake = 0.03;
         if (t > dur - 0.5 && !this.flashOutCued) {
           this.flashOutCued = true;
           this.host.cue('flashOut');
         }
-        fx.flash = Math.max(inFlash, outFlash);
-        fx.radialBlur = 0.16;
+        // the white crossing frame from the throat fades out as we find ourselves in open space
+        fx.flash = 1 - smoothstep(0, 0.9, t);
+        fx.radialBlur = 0.2;
         fx.aberration = 0.001;
-        fx.warpTint = 0.1;
-        fx.tunnelExit = smoothstep(dur - 2.5, dur - 0.3, t);
-        fx.tunnelStretch = 1.8;
-        fx.tunnelIntensity = 0.45 + smoothstep(0, 1.2, t) * 0.25;
+        fx.warpTint = 0.06;
+        fx.transitIntensity = 0.6 + smoothstep(0, 1.2, t) * 0.35;
+        // space keeps squeezing in over the whole transit, the nebulae pulled into streaks
+        const squeeze = smoothstep(0, dur, t);
+        fx.beta = 0.32 + 0.12 * squeeze + 0.015 * Math.sin(t * 1.7);
+        fx.smear = 0.45 + 0.2 * squeeze;
         fx.letterbox = 1;
         break;
       }
@@ -456,6 +470,9 @@ export class WarpSequence {
         s.pitchLean = 0;
         s.warp = Math.exp(-t * 0.62) * (1 - smoothstep(5.5, 8, t));
         s.throttle = 0.4 + s.warp;
+        // space springs back open as the ship slows
+        fx.beta = 0.44 * Math.pow(s.warp, 1.1);
+        fx.smear = 0.65 * s.warp;
         // exit wormhole collapses to a stable, dormant throat behind us
         const c = easeInOutCubic(clamp((t - 0.6) / 4.5, 0, 1));
         w.radius = lerp(OPEN_RADIUS, DORMANT_RADIUS, c);
@@ -463,14 +480,15 @@ export class WarpSequence {
         w.tear = Math.max(0, 0.6 - t * 0.4);
         w.shock = -1;
         fx.tear = w.tear;
-        fx.flash = Math.max(0, 1 - t / 0.7);
+        fx.flash = 0;
         fx.lensShock = t < 2.4 ? t / 2.4 : -1;
         fx.lensSwirl = lerp(1.2, 0.15, c);
-        fx.radialBlur = 0.3 * Math.exp(-t * 0.9);
+        fx.radialBlur = 0.2 * Math.exp(-t * 0.7);
         fx.aberration = 0.0005 + 0.0008 * Math.exp(-t * 0.9);
         fx.warpTint = 0.1 * Math.exp(-t * 0.9);
         // camera: chase, then a sweeping reveal shot, then back to chase
-        rig.chase(s, { back: 17, height: 4 });
+        const settle = smoothstep(1.5, 4.5, t);
+        rig.chase(s, { back: lerp(18, 17, settle), height: lerp(6.5, 4, settle), lookAhead: lerp(110, 26, settle) });
         const chasePos = rig.desiredPos.clone();
         const chaseLook = rig.desiredLook.clone();
         const k = smoothstep(3.6, 6.2, t) * (1 - smoothstep(dur - 2.2, dur - 0.2, t));
@@ -491,8 +509,33 @@ export class WarpSequence {
         break;
       }
     }
-    rig.lookLambda = phase === Phase.Tunnel ? 24 : 8;
+    rig.lookLambda = phase === Phase.Tunnel ? 16 : 8;
     if (phase !== Phase.Opening) rig.fovLambda = 3;
+  }
+
+  /** Chase framing shared by the transit and the start of the arrival, so the hand-over has no cut. */
+  private transitCamera(): void {
+    const rig = this.rig;
+    // a little high, looking far ahead: the ship sits low in frame, under the compressed vista
+    rig.chase(this.ship, { back: 18, height: 6.5, lookAhead: 110 });
+    rig.desiredFov = 98;
+    rig.posLambda = 16;
+  }
+
+  private handoverSpeed(): number {
+    return HANDOVER_SPEED * Math.max(0.6, this.shipSpeed);
+  }
+
+  /** Real ship speed during the transit: steady, then ramping up to the arrival hand-over speed. */
+  private transitSpeed(t: number, dur: number): number {
+    const v1 = this.handoverSpeed();
+    return TRANSIT_SPEED + (v1 - TRANSIT_SPEED) * smoothstep(dur - TRANSIT_RAMP, dur, t);
+  }
+
+  /** Distance covered by transitSpeed over the whole transit (∫ smoothstep over the ramp = ramp/2). */
+  private transitDistance(dur: number): number {
+    const ramp = Math.min(TRANSIT_RAMP, dur);
+    return TRANSIT_SPEED * dur + (this.handoverSpeed() - TRANSIT_SPEED) * ramp * 0.5;
   }
 
   private startQuatForward(): THREE.Vector3 {

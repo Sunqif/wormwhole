@@ -20,6 +20,12 @@ export interface LensParams {
   dispersion: number;
   colorA: THREE.Color;
   colorB: THREE.Color;
+  /** Ship speed as a fraction of light speed (0 = off): relativistic aberration of the sky. */
+  beta: number;
+  /** 0..1 radial smear of the background along the aberration flow (nebulae stretch into streaks). */
+  smear: number;
+  /** World-space direction of travel for the aberration. */
+  velDir: THREE.Vector3;
 }
 
 const LENS_FRAG = /* glsl */ `
@@ -32,7 +38,8 @@ const LENS_FRAG = /* glsl */ `
   uniform mat4 uProj;
   uniform vec3 uCamPos;
   uniform vec3 uWorm;
-  uniform float uRadius, uStrength, uSwirl, uTear, uThroat, uShock, uDispersion, uTime, uEnabled;
+  uniform float uRadius, uStrength, uSwirl, uTear, uThroat, uShock, uDispersion, uTime, uEnabled, uBeta, uSmear;
+  uniform vec3 uVelDir;
   uniform vec3 uColorA, uColorB;
   varying vec2 vUv;
   ${NOISE_GLSL}
@@ -50,16 +57,58 @@ const LENS_FRAG = /* glsl */ `
     vec4 clip = uProj * vec4(vd, 1.0);
     vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
     vec2 edge = min(uv, 1.0 - uv);
-    float w = smoothstep(0.0, 0.035, min(edge.x, edge.y));
+    float w = smoothstep(0.0, 0.12, min(edge.x, edge.y));
     if (w <= 0.0) return cube;
     return mix(cube, texture2D(tBg, uv).rgb, w);
+  }
+
+  // Rest-frame direction of the light seen along observed direction d at speed beta.
+  vec3 aberrateDir(vec3 d, float beta) {
+    float co = dot(d, uVelDir);
+    float cr = (co - beta) / (1.0 - beta * co);
+    vec3 perp = d - uVelDir * co;
+    float pl = length(perp);
+    perp = pl > 1e-5 ? perp / pl : vec3(0.0);
+    return normalize(uVelDir * cr + perp * sqrt(max(0.0, 1.0 - cr * cr)));
+  }
+
+  // Background seen through the aberration, smeared along the flow: integrating over a range of
+  // speeds stretches every nebula and star radially, away from the direction of travel.
+  vec3 fetchWarped(vec3 d) {
+    if (uSmear < 0.001) return fetchBg(aberrateDir(d, uBeta));
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    for (int i = 0; i < 10; i++) {
+      float f = float(i) / 9.0;
+      float w = 1.0 - f * 0.75;
+      acc += fetchBg(aberrateDir(d, uBeta * (1.0 - uSmear * 0.55 * f))) * w;
+      wsum += w;
+    }
+    return acc / wsum;
   }
 
   void main() {
     vec4 vp = uInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
     vec3 d = normalize((uCamWorld * vec4(normalize(vp.xyz / vp.w), 0.0)).xyz);
+
+    // Relativistic aberration: moving at a large fraction of c, light from the whole sky is
+    // compressed toward the direction of travel, so space ahead appears squeezed together and
+    // the stars stream backward as speed builds (and spring back out as the ship slows).
+    // For the observed direction d we look up the rest-frame direction it came from.
+    vec3 tint = vec3(1.0);
+    bool aberrate = uBeta > 0.001;
+    vec3 dObs = d;
+    if (aberrate) {
+      float co = dot(d, uVelDir);
+      d = aberrateDir(d, uBeta);
+      // Doppler: a faint blue shift and brightening ahead, red and dimmer toward the edges
+      float D = sqrt(1.0 - uBeta * uBeta) / (1.0 - uBeta * co);
+      float k = clamp(uBeta * 1.6, 0.0, 1.0);
+      tint = mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.7), vec3(0.85, 0.95, 1.15), smoothstep(0.8, 1.6, D)) * clamp(mix(1.0, D, 0.35), 0.7, 1.35), k);
+    }
     if (uEnabled < 0.5) {
-      gl_FragColor = vec4(texture2D(tBg, vUv).rgb, 1.0);
+      vec3 base = aberrate ? fetchWarped(dObs) : texture2D(tBg, vUv).rgb;
+      gl_FragColor = vec4(base * tint, 1.0);
       return;
     }
 
@@ -140,7 +189,7 @@ const LENS_FRAG = /* glsl */ `
       col += vec3(0.9, 0.95, 1.0) * (crack * 0.3 + crack2 * 0.12) * uTear;
     }
 
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(col * tint, 1.0);
   }
 `;
 
@@ -181,6 +230,9 @@ export class LensedScenePass extends Pass {
       dispersion: 1,
       colorA: new THREE.Color(0.4, 0.8, 1),
       colorB: new THREE.Color(0.6, 0.3, 1),
+      beta: 0,
+      smear: 0,
+      velDir: new THREE.Vector3(0, 0, -1),
     };
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
@@ -204,6 +256,9 @@ export class LensedScenePass extends Pass {
         uDispersion: { value: 1 },
         uTime: { value: 0 },
         uEnabled: { value: 1 },
+        uBeta: { value: 0 },
+        uSmear: { value: 0 },
+        uVelDir: { value: new THREE.Vector3(0, 0, -1) },
         uColorA: { value: this.params.colorA },
         uColorB: { value: this.params.colorB },
       },
@@ -257,6 +312,9 @@ export class LensedScenePass extends Pass {
     u.uDispersion.value = p.dispersion;
     u.uTime.value = this.time;
     u.uEnabled.value = p.enabled ? 1 : 0;
+    u.uBeta.value = Math.min(0.9, Math.max(0, p.beta));
+    u.uSmear.value = Math.min(1, Math.max(0, p.smear));
+    u.uVelDir.value.copy(p.velDir).normalize();
 
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.clear(true, true, false);

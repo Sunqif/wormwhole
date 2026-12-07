@@ -50,8 +50,8 @@ npm run preview    # 本地预览 dist/
 | **B · Discovery** | 发现引力异常：背景星光开始被弯曲，HUD 标出目标 |
 | **C · Charge** | 跃迁充能：倒计时、能量粒子汇聚、机身震动 |
 | **D · Opening** | 时空撕裂：喉口张开、冲击波、透镜涟漪，飞船冲入 |
-| **E · Tunnel** | 光速穿越：飞船姿态锁定、镜头刚性跟随，星光带透视厚度向后飞掠，时空曲率变形，弯曲的爱因斯坦–罗森桥 |
-| **F · Arrival** | 冲出虫洞后长时间减速：光丝逐渐缩短、融入真实星空，随后展开旋涡星系、双星、海洋行星的全景 |
+| **E · Transit** | 光速穿越：穿过喉口后直接在目标星系的真实空间里以光速飞行。相对论光行差让整片星空向前方压缩，星云被沿径向拉成光流，群星向后飞掠，飞船姿态锁定、镜头稳定跟随 |
+| **F · Arrival** | 与穿越无缝衔接的长时间减速：被压缩的空间逐渐回弹展开，光丝缩短、融入真实星空，随后展开旋涡星系、双星、海洋行星的全景 |
 
 自由飞行时飞向虫洞（距离 < 3000）就会进入 B，然后按 `Space` 开始跃迁。
 
@@ -61,6 +61,7 @@ npm run preview    # 本地预览 dist/
 
 ## 技术要点 / How it works
 
+- **相对论光行差（空间压缩）**：在同一个全屏着色器里，每个像素按 cosθ = (cosθ′ − β)/(1 − β·cosθ′) 求出静止系中的来光方向，并在一段速度区间内积分形成径向拖影，再叠加轻微的多普勒色移；屏幕外的方向从穿越路径上重新拍摄的 CubeMap 取样。
 - **两层场景 + 屏幕空间引力透镜**：远景（天空、星体、星系）先渲染到 HDR 目标，再由全屏着色器按点质量透镜公式 β = θ − θE²/θ 弯曲背景光线；喉口内部采样**另一个宇宙**预先抓取的 CubeMap；屏幕外的光线回落到本宇宙的 CubeMap。近景（飞船、小行星、虫洞结构）随后带深度叠加。
 - **后期链**：LensedScenePass → 高光软压缩（含 NaN/Inf 防护）→ UnrealBloom（自适应强度）→ 电影调色（Karis 加权径向模糊、轻微色差、降饱和冷色调、暗角、胶片颗粒、宽银幕遮幅）→ ACES 色调映射 / sRGB。
 - **纯状态机** `PhaseTimeline`（无 Three.js 依赖，可单测）+ `WarpSequence` 把飞船姿态、镜头、虫洞与后期参数写成相位时间的连续函数。
@@ -82,8 +83,8 @@ src/
                           Sun、Nebula、DustClouds、Galaxy、Asteroids、SpaceDust
   ship/                   ShipModel、hullTextures、Ship、EngineFlame、EngineExhaust、
                           ChargeField、FlightController
-  wormhole/               Wormhole（环、喉口、粒子、冲击波）、Tunnel（隧道）、WarpStreaks（光速星光）
-  post/                   LensedScenePass（引力透镜）、PostFX（后期链）
+  wormhole/               Wormhole（环、喉口、粒子、冲击波）、WarpStreaks（光速星光）
+  post/                   LensedScenePass（引力透镜 + 光行差空间压缩）、PostFX（后期链）
   sequence/               PhaseTimeline（状态机）、WarpSequence（编排）
   audio/                  AudioEngine（程序化音效）
   ui/                     HUD、FlightInstruments、Director、Menus、dom

@@ -25,7 +25,7 @@ export const PHASE_LABELS: Record<Phase, { letter: string; title: string; subtit
   [Phase.Discovery]: { letter: 'B', title: 'ANOMALY DISCOVERY', subtitle: 'Gravitational lensing detected ahead' },
   [Phase.Charge]: { letter: 'C', title: 'WARP PREPARATION', subtitle: 'Charging Alcubierre coils' },
   [Phase.Opening]: { letter: 'D', title: 'THROAT OPENING', subtitle: 'Exotic matter injection · spacetime rupture' },
-  [Phase.Tunnel]: { letter: 'E', title: 'EINSTEIN–ROSEN TRANSIT', subtitle: 'Inside the bridge · hold course' },
+  [Phase.Tunnel]: { letter: 'E', title: 'LIGHT-SPEED TRANSIT', subtitle: 'Superluminal · space compressed ahead' },
   [Phase.Arrival]: { letter: 'F', title: 'ARRIVAL', subtitle: 'New universe · recalibrating star charts' },
 };
 

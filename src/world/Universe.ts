@@ -160,8 +160,8 @@ export class Universe {
   }
 
   /** Render the far universe into a cube map (used for lensing fallback, the wormhole throat view and reflections). */
-  capture(renderer: THREE.WebGLRenderer, pmrem: THREE.PMREMGenerator): void {
-    const p = this.def.wormhole.position.clone().lerp(this.def.spawn.position, 0.5);
+  capture(renderer: THREE.WebGLRenderer, pmrem: THREE.PMREMGenerator, at?: THREE.Vector3): void {
+    const p = at ? at.clone() : this.def.wormhole.position.clone().lerp(this.def.spawn.position, 0.5);
     this.skyGroup.position.copy(p);
     this.stars.update(0, p, 1);
     this.cubeCamera.position.copy(p);

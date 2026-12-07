@@ -33,6 +33,8 @@ export class CameraRig {
   private readonly tmp2 = new THREE.Vector3();
   private readonly tmpQ = new THREE.Quaternion();
   private time = 0;
+  /** Set by snap(): the subject was just placed, so the next carry() must not move the camera again. */
+  private skipCarry = false;
 
   constructor(camera: THREE.PerspectiveCamera) {
     this.camera = camera;
@@ -44,6 +46,7 @@ export class CameraRig {
     this.look.copy(this.desiredLook);
     this.up.copy(this.desiredUp);
     this.camera.fov = this.desiredFov;
+    this.skipCarry = true;
     this.apply();
   }
 
@@ -60,6 +63,10 @@ export class CameraRig {
 
   /** Move the camera along with a moving subject so smoothing only acts on framing, not on travel. */
   carry(delta: THREE.Vector3, k = 1, lookK = k): void {
+    if (this.skipCarry) {
+      this.skipCarry = false;
+      return;
+    }
     this.basePos.addScaledVector(delta, k);
     this.look.addScaledVector(delta, lookK);
   }

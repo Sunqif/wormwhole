@@ -88,7 +88,7 @@ export class EngineExhaust {
           gl_Position = projectionMatrix * mv;
           vAge = aAge;
           vSide = aSide;
-          vNear = smoothstep(3.0, 16.0, -mv.z);
+          vNear = smoothstep(6.0, 26.0, -mv.z);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -101,7 +101,7 @@ export class EngineExhaust {
           if (vAge >= 1.0) discard;
           float cross = exp(-vSide * vSide * 3.2);
           float core = exp(-vSide * vSide * 18.0) * exp(-vAge * 9.0);
-          float fade = pow(1.0 - vAge, 2.2);
+          float fade = pow(1.0 - vAge, 3.0);
           float flicker = 0.9 + 0.1 * sin(vAge * 60.0 - uTime * 40.0);
           vec3 col = mix(uHot, uCool, smoothstep(0.0, 0.35, vAge));
           vec3 c = col * cross * fade * flicker * 0.4 + uHot * core * 0.45;
@@ -123,7 +123,7 @@ export class EngineExhaust {
     const speed = shipVel.length();
     const eject = 40 + throttle * 70;
     // keep the visible wake a sensible length at any speed
-    this.life = Math.min(0.75, 70 / (speed * 0.85 + eject + 1)) * (1 - warp * 0.6);
+    this.life = Math.min(0.75, 24 / (speed * 0.85 + eject + 1)) * (1 - warp * 0.6);
     const S = this.samples;
     const c = this.cursor;
     for (let z = 0; z < this.nozzles; z++) {
@@ -143,7 +143,8 @@ export class EngineExhaust {
     const drag = 1.6;
     // At warp the wake locks into a straight beam attached to the nozzles, so it never
     // swings with the ship's turns: steady, like a drive running flat out.
-    const rigid = Math.min(1, Math.max(0, (warp - 0.1) / 0.5));
+    const rw = Math.min(1, Math.max(0, (warp - 0.03) / 0.3));
+    const rigid = rw * rw * (3 - 2 * rw);
     const beam = 9 + warp * 5;
     for (let z = 0; z < this.nozzles; z++) {
       const r = this.radii[z];
@@ -157,19 +158,22 @@ export class EngineExhaust {
         let x = this.p0[slot * 3] + this.vel[slot * 3] * e;
         let y = this.p0[slot * 3 + 1] + this.vel[slot * 3 + 1] * e;
         let w = this.p0[slot * 3 + 2] + this.vel[slot * 3 + 2] * e;
-        if (rigid > 0) {
+        // an expired sample has no meaningful world position (it lies far behind the ship):
+        // it may only take part as a fully rigid beam point, never half-blended
+        const rs = f >= 1 ? (rigid >= 0.5 ? 1 : 0) : rigid;
+        if (rs > 0) {
           const l = (k / (S - 1)) * beam * (r / 0.68);
-          x += (nz.x + back.x * l - x) * rigid;
-          y += (nz.y + back.y * l - y) * rigid;
-          w += (nz.z + back.z * l - w) * rigid;
+          x += (nz.x + back.x * l - x) * rs;
+          y += (nz.y + back.y * l - y) * rs;
+          w += (nz.z + back.z * l - w) * rs;
         }
         const v = (z * S + k) * 2;
         for (let s = 0; s < 2; s++) {
           this.pos[(v + s) * 3] = x;
           this.pos[(v + s) * 3 + 1] = y;
           this.pos[(v + s) * 3 + 2] = w;
-          this.age[v + s] = f + (k / (S - 1) - f) * rigid;
-          this.width[v + s] = r * (0.55 + this.age[v + s] * (2.6 - rigid * 1.9));
+          this.age[v + s] = f + (k / (S - 1) - f) * rs;
+          this.width[v + s] = r * (0.55 + this.age[v + s] * (2.6 - rs * 1.9));
         }
       }
       // tangents from neighbouring samples

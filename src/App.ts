@@ -8,7 +8,6 @@ import { SpaceDust } from './world/SpaceDust';
 import { Ship } from './ship/Ship';
 import { FlightController } from './ship/FlightController';
 import { Wormhole } from './wormhole/Wormhole';
-import { Tunnel } from './wormhole/Tunnel';
 import { WarpStreaks } from './wormhole/WarpStreaks';
 import { PostFX } from './post/PostFX';
 import { WarpSequence, lookQuat, APPROACH_DISTANCE, type SequenceHost } from './sequence/WarpSequence';
@@ -46,7 +45,6 @@ export class App implements SequenceHost {
   private ship!: Ship;
   private flight = new FlightController();
   private wormhole!: Wormhole;
-  private tunnel!: Tunnel;
   private dust!: SpaceDust;
   private warpStreaks!: WarpStreaks;
   private warpFactor = 0;
@@ -103,7 +101,6 @@ export class App implements SequenceHost {
       this.ship = new Ship();
       this.ship.setEngineColor(new THREE.Color(0.45, 0.75, 1.0));
       this.wormhole = new Wormhole();
-      this.tunnel = new Tunnel();
       this.dust = new SpaceDust();
       this.warpStreaks = new WarpStreaks();
 
@@ -115,7 +112,7 @@ export class App implements SequenceHost {
         this.post.setSize(w, h, pr);
         this.instruments?.resize();
       });
-      this.sequence = new WarpSequence(this.ship, this.wormhole, this.tunnel, this.rig, this);
+      this.sequence = new WarpSequence(this.ship, this.wormhole, this.rig, this);
 
       this.buildUI();
       this.activateUniverse(this.origin);
@@ -141,15 +138,19 @@ export class App implements SequenceHost {
     const r = this.engine.renderer;
     const cam = this.engine.camera;
     const hasAsync = typeof (r as unknown as { compileAsync?: unknown }).compileAsync === 'function';
-    for (const scene of [this.origin.bgScene, this.destination.bgScene, this.tunnel.scene, this.fg]) {
+    for (const scene of [this.origin.bgScene, this.destination.bgScene, this.fg]) {
       if (hasAsync) await r.compileAsync(scene, cam);
       else r.compile(scene, cam);
     }
     // Render one frame of each mode so post targets and lens shader are ready.
     this.post.render(0);
-    this.setTunnelMode(true);
+    // and the transit mode (lens off, relativistic aberration on)
+    const L = this.post.scenePass.params;
+    L.enabled = false;
+    L.beta = 0.4;
     this.post.render(0);
-    this.setTunnelMode(false);
+    L.enabled = true;
+    L.beta = 0;
   }
 
   // ------------------------------------------------------------------ UI
@@ -237,7 +238,6 @@ export class App implements SequenceHost {
     const s = this.settings;
     if (!key || key === 'wormholeHue') {
       this.wormhole.setHue(s.wormholeHue);
-      this.tunnel.setHue(s.wormholeHue);
       this.warpStreaks.setColor(this.wormhole.colorA);
     }
     if (!key || key === 'warpSpeed') this.sequence.timeline.speed = s.warpSpeed;
@@ -277,7 +277,7 @@ export class App implements SequenceHost {
   }
 
   // SequenceHost ---------------------------------------------------------
-  arriveInNextUniverse(): { wormholePos: THREE.Vector3; exitDir: THREE.Vector3; vistaDir: THREE.Vector3 } {
+  enterNextUniverse(): { wormholePos: THREE.Vector3; exitDir: THREE.Vector3; vistaDir: THREE.Vector3 } {
     const target = this.active === this.origin ? this.destination : this.origin;
     this.activateUniverse(target);
     const W = target.def.wormhole.position.clone();
@@ -333,25 +333,20 @@ export class App implements SequenceHost {
     this.flight.adoptVelocity(this.ship);
     this.rig.posLambda = 6;
     this.hud.toast(wasDemo ? 'DEMO COMPLETE · YOU HAVE CONTROL' : 'JUMP COMPLETE · YOU HAVE CONTROL', 3.5);
+    // the sky probe was taken on the transit path: re-take it from the system's usual vantage point
+    this.active.capture(this.engine.renderer, this.pmrem);
+    this.fg.environment = this.active.envMap;
   }
 
-  setTunnelMode(on: boolean): void {
-    this.post.scenePass.bgScene = on ? this.tunnel.scene : this.active.bgScene;
-    this.post.scenePass.params.enabled = !on;
+  setTransitMode(on: boolean, captureAt?: THREE.Vector3): void {
+    // no wormhole in open space during the transit: lens off, only the relativistic aberration
     this.wormhole.group.visible = !on;
-    this.active.fgGroup.visible = !on;
     this.dust.mesh.visible = !on;
-    // inside the bridge the ship is lit by the glowing walls instead of the local star
-    if (on) {
-      this.sun.color.copy(this.wormhole.colorA).lerp(new THREE.Color(1, 1, 1), 0.55);
-      this.sun.intensity = 1.8;
-      this.hemi.intensity = 1.6;
-    } else if (this.active) {
-      this.sun.target.position.set(0, 0, 0);
-      this.sun.position.copy(this.active.sunDirection).multiplyScalar(1000);
-      this.sun.color.copy(this.active.sunColor);
-      this.sun.intensity = 3;
-      this.hemi.intensity = 0.6;
+    if (on && captureAt) {
+      // re-probe the sky from the transit path, so aberration can pull in light from beyond the
+      // frame (from the cube map) without visible seams; hidden by the white crossing frame
+      this.active.capture(this.engine.renderer, this.pmrem, captureAt);
+      this.fg.environment = this.active.envMap;
     }
   }
 
@@ -540,15 +535,6 @@ export class App implements SequenceHost {
     }
     this.rig.update(dt);
 
-    if (this.sequence.fx.inTunnel) {
-      // key light from above and behind the camera so the hull reads against the tunnel
-      const sp = this.ship.group.position;
-      this.sun.target.position.copy(sp);
-      this.tmp.copy(this.engine.camera.position).sub(sp).normalize();
-      this.tmp2.set(0, 1, 0).applyQuaternion(this.ship.group.quaternion);
-      this.sun.position.copy(sp).addScaledVector(this.tmp, 100).addScaledVector(this.tmp2, 70);
-    }
-
     // Ship visuals
     this.ship.update(dt, time, this.engine.pixelRatio);
 
@@ -560,11 +546,7 @@ export class App implements SequenceHost {
     this.origin.update(dt, time, this.engine.camera, pr, this.active === this.origin);
     this.destination.update(dt, time, this.engine.camera, pr, this.active === this.destination);
     this.dust.update(this.engine.camera.position, this.ship.velocity);
-    this.updateWarpStreaks(dt, time);
-    if (this.sequence.fx.inTunnel) {
-      const fx = this.sequence.fx;
-      this.tunnel.update(time, this.engine.camera.position, fx.tunnelStretch, fx.tunnelExit, fx.tunnelIntensity * (0.6 + 0.4 * this.settings.fxIntensity));
-    }
+    this.updateWarpStreaks(dt);
 
     if (this.recaptureTimer > 0 && (this.recaptureTimer -= f.dt) <= 0) {
       this.origin.capture(this.engine.renderer, this.pmrem);
@@ -640,7 +622,7 @@ export class App implements SequenceHost {
   }
 
   /** Light-speed star streaks: driven by the ship's warp factor (and, faintly, by high cruise speed). */
-  private updateWarpStreaks(dt: number, time: number): void {
+  private updateWarpStreaks(dt: number): void {
     const seqWarp = this.sequence.active ? this.ship.warp : 0;
     const cruise = this.sequence.active ? 0 : smoothstep(300, 1100, this.ship.velocity.length()) * 0.3;
     const target = Math.max(seqWarp, cruise);
@@ -650,8 +632,7 @@ export class App implements SequenceHost {
     // streaks stay visible down to low warp, where they shorten into slowly drifting stars
     const vis = smoothstep(0.03, 0.6, wf) * k;
     const speed = 120 + Math.pow(wf, 1.6) * 7200;
-    const inTunnel = this.sequence.phase === Phase.Tunnel;
-    const twist = inTunnel ? 0.35 + 0.15 * Math.sin(time * 0.3) : 0.08 * wf;
+    const twist = 0.08 * wf;
     // at full warp thin the field out so it reads as deep space, not a wall of light
     const density = lerp(1, 0.75, smoothstep(0.6, 1, wf));
     this.engine.renderer.getDrawingBufferSize(this.bufSize);
@@ -674,6 +655,10 @@ export class App implements SequenceHost {
       const D = this.engine.camera.position.distanceTo(w.group.position);
       L.strength *= smoothstep(1.3, 3.6, D / Math.max(1, w.radius));
     }
+    // the lens is off in open space during the transit and while the exit throat is still too close
+    // to matter, so the smeared space compression carries on seamlessly from the transit
+    const nearExit = this.sequence.phase === Phase.Arrival && this.sequence.fx.smear > 0.08;
+    L.enabled = !fx.inTransit && !nearExit;
     L.swirl = (this.sequence.active ? fx.lensSwirl : 0.15 * reveal) * k;
     L.tear = fx.tear * Math.min(1.3, k);
     L.throat = clamp(reveal * (0.55 + 0.45 * w.openness), 0, 1);
@@ -698,14 +683,27 @@ export class App implements SequenceHost {
     u.uFlash.value = fx.flash;
     u.uFade.value = fx.fade;
     u.uWarpTint.value = fx.warpTint * k;
-    // space curvature at light speed: the view bulges around the vanishing point
-    u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.55 * Math.min(1.3, k);
+    // Space compression at light speed (relativistic aberration): the sky squeezes toward the
+    // direction of travel as warp builds and springs back open while the ship slows down.
+    const L = this.post.scenePass.params;
+    const kb = Math.min(1.15, 0.5 + 0.5 * k);
+    if (this.sequence.active) {
+      L.beta = fx.beta * kb;
+      L.smear = fx.smear;
+    } else {
+      // a hint of it at full boost in free flight
+      L.beta = 0.35 * this.warpFactor * kb;
+      L.smear = 0;
+    }
+    L.velDir.copy(this.ship.forward);
+    // a gentle lens-like swell around the vanishing point on top of it
+    u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.18 * Math.min(1.3, k);
     u.uTintColor.value.copy(this.wormhole.colorA);
     const lb = this.demo || this.sequence.active ? Math.max(fx.letterbox, this.demo ? 1 : 0) : 0;
     u.uLetterbox.value += (lb - u.uLetterbox.value) * 0.06;
     // blur centre follows the wormhole when visible, otherwise screen centre
     this.tmp.copy(this.wormhole.group.position).project(this.engine.camera);
-    const onScreen = this.tmp.z < 1 && Math.abs(this.tmp.x) < 1 && Math.abs(this.tmp.y) < 1 && !fx.inTunnel;
+    const onScreen = this.tmp.z < 1 && Math.abs(this.tmp.x) < 1 && Math.abs(this.tmp.y) < 1 && !fx.inTransit;
     const target = onScreen ? this.tmp2.set(this.tmp.x * 0.5 + 0.5, this.tmp.y * 0.5 + 0.5, 0) : this.tmp2.set(0.5, 0.5, 0);
     u.uBlurCenter.value.lerp(new THREE.Vector2(target.x, target.y), 0.1);
   }
@@ -716,7 +714,7 @@ export class App implements SequenceHost {
     const speed = this.sequence.active ? this.sequence.currentSpeed : s.velocity.length();
     this.audio.setEngine(s.throttle, speed, s.warp);
     if (this.sequence.phase === Phase.Charge) this.audio.setCharge(s.charge);
-    if (this.sequence.fx.inTunnel) this.audio.setTunnel(this.sequence.fx.tunnelIntensity, clamp(this.sequence.timeline.progress, 0, 1));
+    if (this.sequence.fx.inTransit) this.audio.setTunnel(this.sequence.fx.transitIntensity, clamp(this.sequence.timeline.progress, 0, 1));
   }
 
   private updateHud(f: FrameInfo): void {
@@ -724,7 +722,7 @@ export class App implements SequenceHost {
     const cam = this.engine.camera;
     const seq = this.sequence;
     const fx = seq.fx;
-    const speed = seq.active ? Math.max(seq.currentSpeed, s.velocity.length() * (fx.inTunnel ? 1 : 0)) : s.velocity.length();
+    const speed = seq.active ? Math.max(seq.currentSpeed, s.velocity.length() * (fx.inTransit ? 1 : 0)) : s.velocity.length();
     const dist = Math.max(0, s.group.position.distanceTo(this.wormhole.group.position) - this.wormhole.radius);
 
     // G-force estimate from acceleration
@@ -781,7 +779,7 @@ export class App implements SequenceHost {
     this.hud.update(f.dt, {
       fps: f.fps,
       speed,
-      inWarp: fx.inTunnel,
+      inWarp: fx.inTransit,
       enginePower: s.throttle,
       energy: this.energy,
       warpStatus: status,
@@ -841,7 +839,7 @@ export class App implements SequenceHost {
           const arriving = this.sequence.phase === Phase.Arrival;
           if (this.tmp.lengthSq() < 4e6) this.rig.carry(this.tmp, arriving ? 0.55 : 1, 1);
           this.rig.update(step);
-          this.updateWarpStreaks(step, 0);
+          this.updateWarpStreaks(step);
         }
         return this.sequence.phase;
       },
@@ -856,7 +854,6 @@ export class App implements SequenceHost {
     this.destination.dispose();
     this.ship.dispose();
     this.wormhole.dispose();
-    this.tunnel.dispose();
     this.dust.dispose();
     this.warpStreaks.dispose();
     this.pmrem.dispose();
