@@ -11,7 +11,7 @@ const FinalShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     uResolution: { value: new THREE.Vector2(1, 1) },
     uTime: { value: 0 },
-    uAberration: { value: 0.0007 },
+    uAberration: { value: 0.0006 },
     uRadialBlur: { value: 0 },
     uBlurCenter: { value: new THREE.Vector2(0.5, 0.5) },
     uVignette: { value: 0.9 },
@@ -22,7 +22,9 @@ const FinalShader = {
     uLetterbox: { value: 0 },
     uWarpTint: { value: 0 },
     uTintColor: { value: new THREE.Color(0.4, 0.7, 1) },
-    uExposure: { value: 1 },
+    uExposure: { value: 0.9 },
+    uSaturation: { value: 0.72 },
+    uContrast: { value: 1.12 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -31,7 +33,7 @@ const FinalShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec2 uResolution, uBlurCenter;
-    uniform float uTime, uAberration, uRadialBlur, uVignette, uGrain, uFlash, uFade, uLetterbox, uWarpTint, uExposure;
+    uniform float uTime, uAberration, uRadialBlur, uVignette, uGrain, uFlash, uFade, uLetterbox, uWarpTint, uExposure, uSaturation, uContrast;
     uniform vec3 uFlashColor, uTintColor;
     varying vec2 vUv;
 
@@ -52,14 +54,18 @@ const FinalShader = {
       vec3 col = sampleCA(uv, ca);
 
       // Radial zoom blur (warp speed): accumulate samples toward the blur centre.
+      // Samples are weighted by 1/(1+luma) (Karis average) so the HDR vanishing point
+      // cannot smear across and wash out the frame.
       if (uRadialBlur > 0.001) {
         vec2 toC = uBlurCenter - uv;
-        vec3 acc = col;
-        float wsum = 1.0;
+        float w0 = 1.0 / (1.0 + dot(col, vec3(0.2126, 0.7152, 0.0722)));
+        vec3 acc = col * w0;
+        float wsum = w0;
         for (int i = 1; i < 14; i++) {
           float f = float(i) / 14.0;
-          float w = 1.0 - f;
-          acc += sampleCA(uv + toC * f * uRadialBlur * 0.35, ca) * w;
+          vec3 s = sampleCA(uv + toC * f * uRadialBlur * 0.35, ca);
+          float w = (1.0 - f) / (1.0 + dot(s, vec3(0.2126, 0.7152, 0.0722)));
+          acc += s * w;
           wsum += w;
         }
         col = acc / wsum;
@@ -69,16 +75,22 @@ const FinalShader = {
       // Warp tint pushes the image toward the wormhole's energy colour.
       col = mix(col, col * uTintColor * 1.6 + uTintColor * 0.02, uWarpTint * 0.35);
 
-      // Subtle filmic grade: cool shadows, warm highlights.
+      // Cinematic grade: restrained saturation, cool steel-blue cast, gentle contrast.
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col += vec3(-0.004, 0.0, 0.008) * (1.0 - smoothstep(0.0, 0.3, l));
+      col = mix(vec3(l), col, uSaturation);
+      col *= vec3(0.9, 0.97, 1.08);
+      col = pow(max(col, 0.0), vec3(uContrast)) * (1.0 + (uContrast - 1.0) * 0.6);
+      col += vec3(-0.002, 0.0, 0.006) * (1.0 - smoothstep(0.0, 0.25, l));
 
       // Vignette
       float vig = smoothstep(0.95, 0.25, dist * uVignette * 1.15);
       col *= mix(0.55, 1.0, vig);
 
-      // Flash (HDR so it survives tone mapping as pure white) and fade to black
-      col += uFlashColor * uFlash * 6.0;
+      // Flash: mostly an exposure surge so deep space stays black at low levels;
+      // only near full strength does it bloom into a white crossing frame.
+      float fl = clamp(uFlash, 0.0, 1.0);
+      col *= 1.0 + fl * 5.0;
+      col += uFlashColor * pow(fl, 2.5) * 1.4;
       col *= 1.0 - uFade;
 
       // Grain
@@ -94,12 +106,49 @@ const FinalShader = {
   `,
 };
 
+/**
+ * Soft-knee highlight compression before bloom: luminance above `uKnee` rolls
+ * off smoothly toward `uMax`, preserving hue. Keeps huge HDR areas (an open
+ * throat, tunnel walls) from flooding the bloom and washing out the frame.
+ */
+const HighlightShader = {
+  name: 'HighlightCompress',
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uKnee: { value: 2.0 },
+    uMax: { value: 6.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uKnee, uMax;
+    varying vec2 vUv;
+    void main() {
+      vec3 c = max(texture2D(tDiffuse, vUv).rgb, 0.0);
+      float l = max(c.r, max(c.g, c.b));
+      if (l > uKnee) {
+        float x = l - uKnee;
+        float range = uMax - uKnee;
+        float l2 = uKnee + x / (1.0 + x / range);
+        c *= l2 / l;
+      }
+      // guard against NaN/Inf from any upstream shader
+      if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
+      gl_FragColor = vec4(c, 1.0);
+    }
+  `,
+};
+
 /** Post-processing chain: lensed scene → bloom → cinematic finishing → tone map/sRGB. */
 export class PostFX {
   readonly composer: EffectComposer;
   readonly scenePass: LensedScenePass;
   readonly bloom: UnrealBloomPass;
   readonly final: ShaderPass;
+  readonly highlight: ShaderPass;
   private readonly output: OutputPass;
   private readonly target: THREE.WebGLRenderTarget;
 
@@ -111,10 +160,12 @@ export class PostFX {
     });
     this.composer = new EffectComposer(renderer, this.target);
     this.scenePass = new LensedScenePass(bg, fg, camera);
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.6, 0.45, 1.0);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), 0.42, 0.32, 1.25);
     this.final = new ShaderPass(FinalShader);
+    this.highlight = new ShaderPass(HighlightShader);
     this.output = new OutputPass();
     this.composer.addPass(this.scenePass);
+    this.composer.addPass(this.highlight);
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.final);
     this.composer.addPass(this.output);
@@ -138,6 +189,7 @@ export class PostFX {
     this.scenePass.dispose();
     this.bloom.dispose();
     this.final.dispose();
+    this.highlight.dispose();
     this.output.dispose();
     this.composer.dispose();
     this.target.dispose();

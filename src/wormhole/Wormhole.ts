@@ -83,9 +83,9 @@ export class Wormhole {
           float ang = atan(p.y, p.x);
           float sw = snoise(vec3(ang * 3.0 + uTime * 0.7, p.z * 2.0 - uTime * 0.4, uTime * 0.2));
           float filaments = pow(abs(sw), 0.4);
-          vec3 col = mix(uColorA, uColorB, filaments);
-          float i = rim * (0.8 + 1.4 * uOpen) + inner * 0.04 * (1.0 + sw) * uReveal;
-          i += rim * uTear * 3.0 * (0.5 + 0.5 * sw);
+          vec3 col = mix(vec3(0.85, 0.92, 1.0), uColorA, 0.35 + 0.2 * filaments);
+          float i = rim * (0.3 + 0.5 * uOpen) + inner * 0.015 * (1.0 + sw) * uReveal;
+          i += rim * uTear * 0.9 * (0.5 + 0.5 * sw);
           gl_FragColor = vec4(col * i * (0.25 + 0.75 * uReveal), 1.0);
         }
       `,
@@ -122,20 +122,18 @@ export class Wormhole {
           void main() {
             float u = vUv.x;
             float flow = u * 40.0 - uTime * uFlow;
-            float dashes = smoothstep(0.3, 1.0, sin(flow) * 0.5 + 0.5 + snoise(vec3(u * 12.0, uSeed, uTime * 0.5)) * 0.5);
+            float dashes = smoothstep(0.55, 1.0, sin(flow) * 0.5 + 0.5 + snoise(vec3(u * 12.0, uSeed, uTime * 0.5)) * 0.3);
             float core = pow(abs(dot(normalize(vN), normalize(vV))), 0.8);
             float glow = core * (0.35 + dashes * 1.6);
-            vec3 col = mix(uColorA, uColorB, dashes) * (1.0 + dashes);
-            gl_FragColor = vec4(col * glow * uReveal * (0.22 + uOpen * 0.8), 1.0);
+            vec3 col = mix(vec3(0.85, 0.92, 1.0), uColorA, 0.35) * (1.0 + dashes * 0.6);
+            gl_FragColor = vec4(col * glow * uReveal * (0.08 + uOpen * 0.22), 1.0);
           }
         `,
       });
     const ringDefs: [number, number, THREE.Euler, number, number][] = [
-      [1.28, 0.008, new THREE.Euler(0, 0, 0), 0.25, 6],
-      [1.42, 0.005, new THREE.Euler(0.35, 0.2, 0), -0.18, -9],
-      [1.62, 0.006, new THREE.Euler(-0.5, 0.75, 0.4), 0.12, 7],
-      [1.95, 0.004, new THREE.Euler(0.9, -0.6, 1.3), -0.09, -5],
-      [2.5, 0.003, new THREE.Euler(1.35, 0.2, -0.3), 0.06, 4],
+      [1.3, 0.004, new THREE.Euler(0, 0, 0), 0.12, 3],
+      [1.55, 0.003, new THREE.Euler(0.42, 0.25, 0), -0.08, -4],
+      [1.9, 0.0025, new THREE.Euler(-0.55, 0.7, 0.4), 0.05, 3],
     ];
     ringDefs.forEach(([r, tube, euler, speed, flow], i) => {
       const g = new THREE.TorusGeometry(r, tube * 2.5, 12, 256);
@@ -179,9 +177,9 @@ export class Wormhole {
           float streaks = snoise(vec3(spiralA * 5.0, r * 7.0, uTime * 0.3)) * 0.5 + 0.5;
           float dens = smoothstep(0.0, 0.05, t) * pow(1.0 - t, 1.8) * (0.45 + 0.9 * n + 0.6 * streaks);
           vec3 hot = vec3(1.0, 0.95, 0.9);
-          vec3 col = mix(mix(hot, uColorA, smoothstep(0.0, 0.25, t)), uColorB, smoothstep(0.3, 1.0, t));
+          vec3 col = mix(mix(hot, mix(hot, uColorA, 0.4), smoothstep(0.0, 0.25, t)), mix(vec3(0.6, 0.65, 0.75), uColorB, 0.25), smoothstep(0.3, 1.0, t));
           float inner = exp(-t * 14.0) * 3.0;
-          gl_FragColor = vec4(col * (dens * 0.32 + inner * 0.25) * uReveal * (0.45 + uOpen * 1.1), 1.0);
+          gl_FragColor = vec4(col * (dens * 0.12 + inner * 0.08) * uReveal * (0.4 + uOpen * 0.5), 1.0);
         }
       `,
     });
@@ -192,7 +190,7 @@ export class Wormhole {
     this.geos.push(discGeo);
 
     // ---------- Infalling particles ----------
-    const count = 14000;
+    const count = 6000;
     const r = rng(2024);
     const seed = new Float32Array(count * 4);
     for (let i = 0; i < count; i++) seed.set([r(), r(), r(), r()], i * 4);
@@ -228,9 +226,9 @@ export class Wormhole {
           }
           vec4 mv = modelViewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          vA = smoothstep(0.0, 0.15, life) * smoothstep(1.0, 0.9, life);
+          vA = smoothstep(0.0, 0.15, life) * smoothstep(1.0, 0.9, life) * smoothstep(8.0, 60.0, -mv.z);
           vHot = life;
-          gl_PointSize = (1.0 + aSeed.w * 2.0) * uPixelRatio * uScale * 260.0 / max(-mv.z, 1.0);
+          gl_PointSize = min((1.0 + aSeed.w * 2.0) * uPixelRatio * uScale * 260.0 / max(-mv.z, 1.0), 24.0 * uPixelRatio);
         }
       `,
       fragmentShader: /* glsl */ `
@@ -243,7 +241,7 @@ export class Wormhole {
           float d = dot(p, p);
           if (d > 1.0) discard;
           vec3 c = mix(uColorB, mix(uColorA, vec3(1.0), 0.5), vHot);
-          gl_FragColor = vec4(c * exp(-d * 4.0) * vA * uReveal * (0.35 + uOpen * 0.9) * 0.6, 1.0);
+          gl_FragColor = vec4(mix(c, vec3(0.9, 0.95, 1.0), 0.5) * exp(-d * 4.0) * vA * uReveal * (0.2 + uOpen * 0.4) * 0.5, 1.0);
         }
       `,
     });
@@ -296,6 +294,7 @@ export class Wormhole {
       const discQ = new THREE.Quaternion().setFromEuler(this.disc.rotation);
       const toNormal = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1));
       jet.quaternion.premultiply(toNormal).premultiply(discQ);
+      jet.visible = false;
       this.scaled.add(jet);
       this.jets.push(jet);
     }
@@ -332,9 +331,9 @@ export class Wormhole {
           float front = uShock;
           float n = snoise(vec3(a * 4.0, uTime * 2.0, 0.0)) * 0.03;
           float ring = exp(-pow((r - front + n) * 28.0, 2.0));
-          float wake = smoothstep(front, front - 0.3, r) * smoothstep(0.0, front, r) * 0.15;
+          float wake = smoothstep(front, front - 0.3, r) * smoothstep(0.0, front, r) * 0.035;
           float fade = 1.0 - smoothstep(0.55, 1.0, uShock);
-          vec3 col = mix(vec3(1.0), uColorA, smoothstep(0.0, 0.5, uShock)) * 3.0;
+          vec3 col = mix(vec3(1.0), uColorA, smoothstep(0.0, 0.5, uShock) * 0.4) * 0.7;
           gl_FragColor = vec4(col * (ring + wake) * fade, 1.0);
         }
       `,
@@ -379,7 +378,7 @@ export class Wormhole {
     const sm = this.shockMesh.material as THREE.ShaderMaterial;
     sm.uniforms.uShock.value = this.shock;
     sm.uniforms.uSize.value = this.radius * 9;
-    this.light.intensity = (this.reveal * 1.5 + this.openness * 3) * 5000 * (1 + this.tear);
+    this.light.intensity = (this.reveal * 1.5 + this.openness * 3) * 2600 * (1 + this.tear * 0.5);
     this.light.distance = this.radius * 40;
   }
 

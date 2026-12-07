@@ -103,9 +103,9 @@ const LENS_FRAG = /* glsl */ `
       float edgeGlow = exp(-(1.0 - t) * 22.0);
       vec3 dark = vec3(0.0);
       col = mix(dark, there * (1.0 + 0.6 * edgeGlow), uThroat);
-      col += mix(uColorA, vec3(1.0), 0.4) * edgeGlow * (0.8 + 2.5 * uTear) * (0.4 + uThroat);
+      col += vec3(0.85, 0.92, 1.0) * edgeGlow * (0.3 + 0.25 * uTear) * (0.4 + uThroat);
       // inner haze for the dormant state
-      col += uColorB * 0.08 * (1.0 - uThroat) * (1.0 - t);
+      col += vec3(0.5, 0.55, 0.65) * 0.03 * (1.0 - uThroat) * (1.0 - t);
     } else {
       // ---- Outside: point-mass lens  beta = theta - thetaE^2 / theta ----
       float thetaE = alpha * uStrength;
@@ -117,7 +117,7 @@ const LENS_FRAG = /* glsl */ `
       col = fetchBg(normalize(s));
       // chromatic dispersion only where the bending is significant
       if (uDispersion > 0.0 && lensAmt > 1e-4) {
-        float k = uDispersion * 0.035;
+        float k = uDispersion * 0.006;
         float bR = thetaR - lensAmt * (1.0 - k);
         float bB = thetaR - lensAmt * (1.0 + k);
         col.r = fetchBg(normalize(rotateAround(c * cos(bR) + e * sin(bR), c, drag))).r;
@@ -125,7 +125,7 @@ const LENS_FRAG = /* glsl */ `
       }
       // photon ring hugging the throat
       float pr = exp(-(t - 1.0) * 26.0);
-      col += mix(uColorA, vec3(1.0), 0.6) * pr * (0.5 + 1.8 * uTear) * (0.3 + 0.7 * uThroat) ;
+      col += vec3(0.9, 0.95, 1.0) * pr * (0.22 + 0.2 * uTear) * (0.3 + 0.7 * uThroat);
       // Einstein-ring magnification glow
       float er = exp(-pow((thetaR - thetaE) / max(alpha * 0.08, 1e-4), 2.0));
       col *= 1.0 + er * 0.6;
@@ -135,9 +135,9 @@ const LENS_FRAG = /* glsl */ `
     if (uTear > 0.001) {
       float rr = thetaR / max(alpha, 1e-5);
       float crack = 1.0 - abs(snoise(vec3(psi * 7.0, rr * 1.2 - uTime * 2.5, uTime * 0.6)));
-      crack = pow(crack, 18.0) * exp(-max(rr - 1.0, 0.0) * 1.1) * step(0.9, rr);
-      float crack2 = pow(1.0 - abs(snoise(vec3(psi * 17.0, rr * 2.4 + uTime, 7.7))), 30.0) * exp(-max(rr - 1.0, 0.0) * 2.5);
-      col += mix(uColorA, vec3(1.0), 0.5) * (crack * 4.0 + crack2 * 2.0) * uTear;
+      crack = pow(crack, 18.0) * exp(-max(rr - 1.0, 0.0) * 2.6) * step(0.9, rr);
+      float crack2 = pow(1.0 - abs(snoise(vec3(psi * 17.0, rr * 2.4 + uTime, 7.7))), 30.0) * exp(-max(rr - 1.0, 0.0) * 4.0);
+      col += vec3(0.9, 0.95, 1.0) * (crack * 0.3 + crack2 * 0.12) * uTear;
     }
 
     gl_FragColor = vec4(col, 1.0);
