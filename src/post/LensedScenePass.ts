@@ -42,6 +42,11 @@ export interface LensParams {
   bubblePos: THREE.Vector3;
   /** Radius of the warp bubble's sphere. */
   bubbleRadius: number;
+  /** Strength of the expanding-space wake behind the ship (warp drive). */
+  wake: number;
+  /** Where the wake starts (just behind the tail). */
+  wakePos: THREE.Vector3;
+  wakeLength: number;
 }
 
 const LENS_FRAG = /* glsl */ `
@@ -56,6 +61,8 @@ const LENS_FRAG = /* glsl */ `
   uniform vec3 uWorm;
   uniform float uRadius, uStrength, uSwirl, uTear, uThroat, uShock, uDispersion, uTime, uEnabled, uBeta, uSmear, uFlow, uFlowTime, uTwist, uRipple, uSpectral, uBubble, uBubbleR;
   uniform vec3 uBubblePos;
+  uniform float uWake, uWakeL;
+  uniform vec3 uWakePos;
   uniform vec3 uVelDir;
   uniform vec3 uColorA, uColorB;
   varying vec2 vUv;
@@ -222,6 +229,49 @@ const LENS_FRAG = /* glsl */ `
     return add * amt;
   }
 
+  // Warp-drive wake: behind the ship space is expanding (the Alcubierre metric stretches space
+  // aft as it squeezes it ahead). A widening cone of stretched space trails the tail; crests of
+  // the expansion run back from the hull, spacing out as they go, so the sky seen through the
+  // wake is pushed outward from the flight axis in moving rings. Bends d in place.
+  vec3 warpWake(inout vec3 d) {
+    vec3 w = -uVelDir;
+    float L = uWakeL;
+    vec3 o = uCamPos - uWakePos;
+    float Rm = 2.5 + L * 0.3;
+    vec3 oc = o - w * (L * 0.5);
+    float rB = sqrt(L * L * 0.25 + Rm * Rm);
+    float bb = dot(oc, d);
+    float h = bb * bb - (dot(oc, oc) - rB * rB);
+    if (h < 0.0) return vec3(0.0);
+    float sh = sqrt(h);
+    float tn = max(-bb - sh, 0.0);
+    float tf = -bb + sh;
+    if (tf <= tn) return vec3(0.0);
+    const int N = 24;
+    float dt = (tf - tn) / float(N);
+    vec3 acc = vec3(0.0);
+    float glow = 0.0;
+    for (int i = 0; i < N; i++) {
+      vec3 P = o + d * (tn + (float(i) + 0.5) * dt);
+      float a = dot(P, w);
+      if (a < 0.0 || a > L) continue;
+      vec3 rp = P - w * a;
+      float rho = length(rp);
+      float R = 2.5 + a * 0.3;
+      float inside = exp(-rho * rho / (R * R) * 2.2);
+      float fade = smoothstep(0.0, 4.0, a) * (1.0 - smoothstep(0.5 * L, L, a));
+      // crests spacing out as they recede: the space between them is being stretched
+      float ph = log(1.0 + a * 0.18) * 2.2 - uFlowTime * 2.4;
+      float crest = pow(0.5 + 0.5 * cos(6.2831853 * ph), 5.0);
+      float f = inside * fade * dt;
+      acc += rp / max(rho, 1e-3) * f * (0.35 + crest);
+      glow += f * crest * smoothstep(0.2, 0.9, rho / R);
+    }
+    float k = uWake / Rm;
+    d = normalize(d + acc * k * 0.032);
+    return vec3(0.5, 0.72, 1.0) * glow * k * 0.06;
+  }
+
   void main() {
     vec4 vp = uInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
     vec3 d = normalize((uCamWorld * vec4(normalize(vp.xyz / vp.w), 0.0)).xyz);
@@ -230,6 +280,14 @@ const LENS_FRAG = /* glsl */ `
     // compressed toward the direction of travel, so space ahead appears squeezed together and
     // the stars stream backward as speed builds (and spring back out as the ship slows).
     // For the observed direction d we look up the rest-frame direction it came from.
+    // space bent around the ship by the drive: the sheath ahead of the nose, the wake behind
+    vec3 shell = vec3(0.0);
+    gDisp = 0.0;
+    vec3 d0 = d;
+    if (uBeta > 0.001 && uBubble > 0.001) shell = warpBubble(d);
+    if (uWake > 0.001) shell += warpWake(d);
+    bool bent = dot(d, d0) < 0.9999999;
+
     vec3 tint = vec3(1.0);
     bool aberrate = uBeta > 0.001;
     vec3 dObs = d;
@@ -245,10 +303,7 @@ const LENS_FRAG = /* glsl */ `
       tint = mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.7), vec3(0.85, 0.95, 1.15), smoothstep(0.8, 1.6, D)) * bright, k);
     }
     if (uEnabled < 0.5) {
-      vec3 shell = vec3(0.0);
-      gDisp = 0.0;
-      if (aberrate && uBubble > 0.001) shell = warpBubble(dObs);
-      vec3 base = aberrate ? fetchFlow(dObs, false) : texture2D(tBg, vUv).rgb;
+      vec3 base = aberrate ? fetchFlow(dObs, false) : bent ? fetchBg(dObs) : texture2D(tBg, vUv).rgb;
       if (aberrate && gDisp > 0.001) {
         // colour fringes of the bent light (only the difference, so brightness is kept)
         vec3 c0 = fetchFlow(dObs, true);
@@ -310,7 +365,8 @@ const LENS_FRAG = /* glsl */ `
       float lensAmt = thetaE * thetaE / max(thetaR, 1e-5) * fall;
       float beta = thetaR - lensAmt;
       vec3 s = rotateAround(c * cos(beta) + e * sin(beta), c, drag);
-      col = fetchBg(normalize(s));
+      // unbent rays read the screen directly (no cube-map blend at the frame edges)
+      col = (!aberrate && !bent && lensAmt < 1e-6 && abs(drag) < 1e-6) ? texture2D(tBg, vUv).rgb : fetchBg(normalize(s));
       // chromatic dispersion only where the bending is significant
       if (uDispersion > 0.0 && lensAmt > 1e-4) {
         float k = uDispersion * 0.006;
@@ -336,7 +392,7 @@ const LENS_FRAG = /* glsl */ `
       col += vec3(0.9, 0.95, 1.0) * (crack * 0.3 + crack2 * 0.12) * uTear;
     }
 
-    gl_FragColor = vec4(col * tint, 1.0);
+    gl_FragColor = vec4(col * tint + shell, 1.0);
   }
 `;
 
@@ -388,6 +444,9 @@ export class LensedScenePass extends Pass {
       bubble: 0,
       bubblePos: new THREE.Vector3(),
       bubbleRadius: 17,
+      wake: 0,
+      wakePos: new THREE.Vector3(),
+      wakeLength: 60,
     };
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
@@ -422,6 +481,9 @@ export class LensedScenePass extends Pass {
         uBubble: { value: 0 },
         uBubbleR: { value: 17 },
         uBubblePos: { value: new THREE.Vector3() },
+        uWake: { value: 0 },
+        uWakeL: { value: 60 },
+        uWakePos: { value: new THREE.Vector3() },
         uColorA: { value: this.params.colorA },
         uColorB: { value: this.params.colorB },
       },
@@ -487,6 +549,9 @@ export class LensedScenePass extends Pass {
     u.uBubble.value = Math.min(1.5, Math.max(0, p.bubble));
     u.uBubbleR.value = p.bubbleRadius;
     u.uBubblePos.value.copy(p.bubblePos);
+    u.uWake.value = Math.min(1.5, Math.max(0, p.wake));
+    u.uWakeL.value = p.wakeLength;
+    u.uWakePos.value.copy(p.wakePos);
 
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.clear(true, true, false);

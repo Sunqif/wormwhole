@@ -6,7 +6,7 @@ import { Universe } from './world/Universe';
 import { ORIGIN, DESTINATION } from './world/definitions';
 import { SpaceDust } from './world/SpaceDust';
 import { Ship } from './ship/Ship';
-import { FlightController } from './ship/FlightController';
+import { FlightController, DriveTier, TIERS } from './ship/FlightController';
 import { Wormhole } from './wormhole/Wormhole';
 import { WarpStreaks } from './wormhole/WarpStreaks';
 import { PostFX } from './post/PostFX';
@@ -18,6 +18,8 @@ import { HUD } from './ui/HUD';
 import { FlightInstruments } from './ui/FlightInstruments';
 import { Director, loadSettings, DEFAULT_SETTINGS, type DirectorSettings } from './ui/Director';
 import { StartScreen, PauseScreen } from './ui/Menus';
+import { NavMap } from './ui/NavMap';
+import { DRIVE_TIERS } from './ui/HUD';
 import { clamp, damp, lerp, smoothstep } from './utils/math';
 
 type AppState = 'loading' | 'menu' | 'playing' | 'paused';
@@ -57,6 +59,10 @@ export class App implements SequenceHost {
   private director!: Director;
   private startScreen!: StartScreen;
   private pauseScreen!: PauseScreen;
+  private navMap!: NavMap;
+  /** Black-hole proximity warning cooldown. */
+  private bhWarn = 0;
+  private readonly radarRanges = [2500, 5000, 12000, 26000];
   private settings: DirectorSettings = loadSettings();
 
   private state: AppState = 'loading';
@@ -151,10 +157,28 @@ export class App implements SequenceHost {
     const r = this.engine.renderer;
     const cam = this.engine.camera;
     const hasAsync = typeof (r as unknown as { compileAsync?: unknown }).compileAsync === 'function';
+    // Three.js skips invisible objects when compiling, and effects that only switch on mid-jump
+    // (warp rings, the destination's bodies, transit-only parts) would then compile - and upload
+    // their buffers - on the frame they first appear: the hitch when the drive starts charging.
+    // Show everything for the warm-up, then restore.
+    const hidden: THREE.Object3D[] = [];
+    for (const scene of [this.origin.bgScene, this.destination.bgScene, this.fg, this.destination.fgGroup, this.origin.fgGroup]) {
+      scene.traverse((o) => {
+        if (!o.visible) {
+          hidden.push(o);
+          o.visible = true;
+        }
+      });
+    }
     for (const scene of [this.origin.bgScene, this.destination.bgScene, this.fg]) {
       if (hasAsync) await r.compileAsync(scene, cam);
       else r.compile(scene, cam);
     }
+    // draw the other universe's near field once too (its asteroids live outside the fg scene)
+    this.fg.add(this.destination.fgGroup);
+    this.post.render(0);
+    this.fg.remove(this.destination.fgGroup);
+    for (const o of hidden) o.visible = false;
     // Render one frame of each mode so post targets and lens shader are ready.
     this.post.render(0);
     // and the transit mode (lens off, relativistic aberration on)
@@ -173,7 +197,9 @@ export class App implements SequenceHost {
     this.hud = new HUD(body);
     this.director = new Director(body, this.settings);
     this.pauseScreen = new PauseScreen(body);
+    this.navMap = new NavMap(body);
     this.hud.setVisible(true);
+    this.hud.setDrive(0);
 
     const startAudio = () => {
       this.audio.init().then(() => {
@@ -198,11 +224,12 @@ export class App implements SequenceHost {
     this.hud.btnDirector.addEventListener('click', () => this.toggleDirector());
     this.hud.btnMute.addEventListener('click', () => this.toggleMute());
     this.hud.btnHud.addEventListener('click', () => this.toggleHud());
+    this.hud.btnMap.addEventListener('click', () => this.toggleMap());
     this.hud.volume.addEventListener('input', () => {
       this.audio.setVolume(Number(this.hud.volume.value));
       if (this.audio.isMuted) this.toggleMute();
     });
-    for (const b of [this.hud.btnDemo, this.hud.btnDirector, this.hud.btnMute, this.hud.btnHud]) {
+    for (const b of [this.hud.btnDemo, this.hud.btnDirector, this.hud.btnMute, this.hud.btnHud, this.hud.btnMap]) {
       b.addEventListener('click', () => {
         this.audio.uiClick();
         b.blur();
@@ -389,6 +416,9 @@ export class App implements SequenceHost {
     this.ship.charge = this.ship.warp = 0;
     this.ship.bank = this.ship.pitchLean = 0;
     this.flight.reset(60);
+    this.ship.drive = 0;
+    this.navMap?.clearTrail();
+    this.hud?.setDrive(0);
     this.wormhole.radius = DORMANT_RADIUS;
     this.wormhole.reveal = 0.12;
     this.wormhole.openness = 0;
@@ -426,6 +456,9 @@ export class App implements SequenceHost {
 
   private engageWarp(): void {
     if (this.state !== 'playing' || this.sequence.active) return;
+    // the jump drive takes over from whatever drive was running
+    this.flight.tier = DriveTier.Jet;
+    this.navMap.toggle(false);
     this.sequence.start('player');
     this.hud.showAlert(bi('跃迁程序启动 · 自动驾驶接管', 'WARP SEQUENCE INITIATED'), 3, 'info');
   }
@@ -437,6 +470,35 @@ export class App implements SequenceHost {
       this.ignoreUnlock = true;
       this.input.exitPointerLock();
     }
+  }
+
+  private toggleMap(): void {
+    if (this.state !== 'playing') return;
+    const open = this.navMap.toggle();
+    this.hud.btnMap.classList.toggle('active', open);
+    if (open) {
+      this.ignoreUnlock = true;
+      this.input.exitPointerLock();
+    } else if (!this.demo && !this.sequence.active) this.input.requestPointerLock();
+  }
+
+  /** Select a drive tier (free flight only). */
+  private setTier(t: DriveTier): void {
+    if (this.state !== 'playing' || this.sequence.active || this.demo) return;
+    if (t === this.flight.tier) return;
+    if (t === DriveTier.Warp && this.energy < 15) {
+      this.hud.showAlert(bi('能量不足 · 无法启动曲率驱动', 'INSUFFICIENT ENERGY'), 2.2);
+      this.audio.beep(220, 0.2);
+      return;
+    }
+    const up = t > this.flight.tier;
+    const morph = (t >= DriveTier.Super) !== (this.flight.tier >= DriveTier.Super);
+    this.flight.tier = t;
+    this.hud.setDrive(t);
+    this.audio.driveShift(up, morph);
+    const [zh, en] = DRIVE_TIERS[t];
+    const notes = ['标准推进', '无声推进 · 蓝焰', '机体变形 · 推力增强', '火焰熄灭 · 空间曲率驱动'];
+    this.hud.toast(bi(`${t + 1} 档 · ${zh} · ${notes[t]}`, `${en}`), 2.2);
   }
 
   private toggleMute(): void {
@@ -467,7 +529,8 @@ export class App implements SequenceHost {
       if (this.state === 'menu') continue;
       switch (code) {
         case 'Escape':
-          if (this.director.isOpen) {
+          if (this.navMap.isOpen) this.toggleMap();
+          else if (this.director.isOpen) {
             this.director.toggle(false);
             this.hud.setDirectorOpen(false);
           } else this.setPaused(this.state === 'playing');
@@ -491,7 +554,16 @@ export class App implements SequenceHost {
           this.toggleDirector();
           break;
         case 'KeyM':
+          this.toggleMap();
+          break;
+        case 'KeyV':
           this.toggleMute();
+          break;
+        case 'Digit1':
+        case 'Digit2':
+        case 'Digit3':
+        case 'Digit4':
+          this.setTier(Number(code.slice(5)) - 1);
           break;
         case 'KeyH':
           this.toggleHud();
@@ -536,7 +608,12 @@ export class App implements SequenceHost {
 
     // Energy economy
     if (dt > 0 && !this.sequence.active) {
-      this.energy = clamp(this.energy + (this.flight.boosting ? -14 : 6) * dt, 0, 100);
+      const rate = this.flight.boosting ? -14 : TIERS[this.flight.tier].energy;
+      this.energy = clamp(this.energy + rate * dt, 0, 100);
+      if (this.energy <= 0.5 && this.flight.tier >= DriveTier.Super) {
+        this.setTier(DriveTier.Supersonic);
+        this.hud.showAlert(bi('能量耗尽 · 退出高阶推进', 'ENERGY DEPLETED'), 2.5);
+      }
     } else if (this.sequence.phase === Phase.Charge) {
       this.energy = Math.max(this.energy, 30 + this.ship.charge * 70);
     }
@@ -551,7 +628,8 @@ export class App implements SequenceHost {
     }
     this.rig.update(dt);
 
-    // Ship visuals
+    // Ship visuals: the jump sequence flies on the blue supersonic look, free flight on the selected tier
+    this.ship.drive = this.sequence.active ? 1 : this.state === 'menu' ? 0 : this.flight.tierBlend;
     this.ship.update(dt, time, this.engine.pixelRatio);
     this.updateSweepLights();
 
@@ -615,9 +693,31 @@ export class App implements SequenceHost {
       }
     }
 
-    // Asteroid collisions
+    // Black hole: gravity well, and a hard limit well outside the photon sphere
+    this.bhWarn -= dt;
+    const bh = this.active.blackHole;
+    if (bh) {
+      const toBh = this.tmp.copy(bh.position).sub(s.group.position);
+      const dBh = toBh.length() / bh.rs;
+      if (dBh < 14) {
+        toBh.normalize();
+        s.group.position.addScaledVector(toBh, Math.min(900, 260 * Math.pow(14 / dBh, 2)) * dt);
+        this.rig.shake = Math.max(this.rig.shake, 0.25 * (1 - dBh / 14));
+        if (this.bhWarn <= 0) {
+          this.bhWarn = 4;
+          this.hud.showAlert(bi('引力警告 · 正在接近事件视界', 'EVENT HORIZON PROXIMITY'), 3);
+          this.audio.alert();
+        }
+        if (dBh < 5) {
+          s.group.position.addScaledVector(toBh, -(5 - dBh) * bh.rs * damp(3, dt));
+          this.flight.speed *= 0.9;
+        }
+      }
+    }
+
+    // Asteroid collisions (the warp bubble pushes rocks aside)
     this.collisionCooldown -= dt;
-    const d = this.active.asteroids.nearest(s.group.position, this.tmp2);
+    const d = this.flight.tier === DriveTier.Warp ? Infinity : this.active.asteroids.nearest(s.group.position, this.tmp2);
     if (d < 3.5) {
       const n = this.tmp.copy(s.group.position).sub(this.tmp2).normalize();
       s.group.position.addScaledVector(n, 3.5 - d + 0.5);
@@ -677,7 +777,9 @@ export class App implements SequenceHost {
   /** Light-speed star streaks: driven by the ship's warp factor (and, faintly, by high cruise speed). */
   private updateWarpStreaks(dt: number): void {
     const seqWarp = this.sequence.active ? this.ship.warp : 0;
-    const cruise = this.sequence.active ? 0 : smoothstep(300, 1100, this.ship.velocity.length()) * 0.3;
+    const v = this.ship.velocity.length();
+    const wd = this.sequence.active ? 0 : smoothstep(2.15, 2.9, this.flight.tierBlend);
+    const cruise = this.sequence.active ? 0 : smoothstep(400, 2200, v) * 0.22 + wd * smoothstep(1200, 6000, v) * 0.5;
     const target = Math.max(seqWarp, cruise);
     this.warpFactor += (target - this.warpFactor) * damp(10, dt);
     const wf = this.warpFactor;
@@ -750,9 +852,11 @@ export class App implements SequenceHost {
       L.beta = fx.beta * kb;
       L.smear = fx.smear;
     } else {
-      // a hint of it at full boost in free flight
-      L.beta = 0.35 * this.warpFactor * kb;
-      L.smear = 0;
+      // a hint of it at high speed in free flight; the warp drive squeezes the sky properly
+      const wd = smoothstep(2.15, 2.9, this.flight.tierBlend);
+      const v = this.ship.velocity.length();
+      L.beta = Math.max(0.35 * this.warpFactor, wd * (0.16 + 0.2 * smoothstep(1500, 6000, v))) * kb;
+      L.smear = wd * 0.2;
     }
     L.velDir.copy(this.ship.forward);
     const kf = Math.min(1.3, k);
@@ -762,7 +866,12 @@ export class App implements SequenceHost {
     L.ripple = fx.ripple * kf;
     L.spectral = fx.spectral * kf;
     // the warp bubble sits around the nose: its front cap curves out ahead of the ship
-    L.bubble = fx.bubble * kf;
+    const wdFree = this.sequence.active || this.state === 'menu' ? 0 : smoothstep(2.15, 2.9, this.flight.tierBlend);
+    L.bubble = Math.max(fx.bubble, wdFree * 0.85) * kf;
+    // behind the tail the drive stretches space out: the wake of the curvature drive
+    L.wake = Math.max(wdFree, fx.inTransit ? fx.bubble * 0.45 : 0) * kf;
+    L.wakeLength = 70;
+    L.wakePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, -7.2);
     // a sheath of compressed space hugging the nose (tip 7.4 ahead of the centre) and running back
     // along the forward hull
     L.bubbleRadius = 10;
@@ -772,7 +881,7 @@ export class App implements SequenceHost {
     this.tmp.copy(this.tmp2).project(this.engine.camera);
     const dist = Math.max(1, this.engine.camera.position.distanceTo(this.tmp2));
     const ndcR = (5 / dist) * this.engine.camera.projectionMatrix.elements[5];
-    this.warpStreaks.setClear(Math.min(1, fx.bubble) * 0.8, this.tmp.x, this.tmp.y, ndcR);
+    this.warpStreaks.setClear(Math.min(1, Math.max(fx.bubble, wdFree)) * 0.8, this.tmp.x, this.tmp.y, ndcR);
     // a gentle lens-like swell around the vanishing point on top of it
     u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.18 * Math.min(1.3, k);
     u.uTintColor.value.copy(this.wormhole.colorA);
@@ -789,7 +898,7 @@ export class App implements SequenceHost {
     if (!this.audio.ready) return;
     const s = this.ship;
     const speed = this.sequence.active ? this.sequence.currentSpeed : s.velocity.length();
-    this.audio.setEngine(s.throttle, speed, s.warp);
+    this.audio.setEngine(s.throttle, speed, s.warp, s.drive);
     if (this.sequence.phase === Phase.Charge) this.audio.setCharge(s.charge);
     if (this.sequence.fx.inTransit) this.audio.setTunnel(this.sequence.fx.transitIntensity, clamp(this.sequence.timeline.progress, 0, 1));
   }
@@ -853,6 +962,20 @@ export class App implements SequenceHost {
     const size = ((this.wormhole.radius * 2.6) / camDist / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) * (h / 2);
     const cinematic = this.demo || seq.active || this.state === 'menu';
 
+    this.hud.setDrive(seq.active ? 0 : this.flight.tier, seq.active || this.demo);
+    const tierIdx = seq.active ? 0 : this.flight.tier;
+    this.navMap.setRadarVisible(this.hudVisible && this.state !== 'menu' && !cinematic);
+    this.navMap.update(f.dt, {
+      position: s.group.position,
+      forward: s.forward,
+      bodies: this.mapBodies(),
+      universe: this.active.def.name,
+      universeZh: this.active.def.nameZh,
+      sector: this.active.def.sector,
+      speed,
+      radarRange: this.radarRanges[tierIdx],
+    });
+
     this.hud.update(f.dt, {
       fps: f.fps,
       speed,
@@ -894,6 +1017,12 @@ export class App implements SequenceHost {
     });
   }
 
+  private mapCache: { u: Universe; bodies: ReturnType<Universe['mapBodies']> } | null = null;
+  private mapBodies() {
+    if (!this.mapCache || this.mapCache.u !== this.active) this.mapCache = { u: this.active, bodies: this.active.mapBodies() };
+    return this.mapCache.bodies;
+  }
+
   private debugApi() {
     return {
       app: this,
@@ -921,6 +1050,8 @@ export class App implements SequenceHost {
         return this.sequence.phase;
       },
       info: () => this.engine.renderer.info,
+      setTier: (t: number) => this.setTier(t),
+      map: () => this.toggleMap(),
     };
   }
 

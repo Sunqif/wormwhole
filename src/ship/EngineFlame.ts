@@ -15,7 +15,7 @@ const FLAME_VERT = /* glsl */ `
 `;
 
 const FLAME_FRAG = /* glsl */ `
-  uniform float uTime, uThrottle, uCore, uSeed, uWarp;
+  uniform float uTime, uThrottle, uCore, uSeed, uWarp, uDiamond;
   uniform vec3 uColor, uHot;
   varying vec2 vUv;
   varying vec3 vN;
@@ -28,7 +28,10 @@ const FLAME_FRAG = /* glsl */ `
     float n = snoise(vec3(vUv.x * 6.0, along * 4.0 - uTime * 9.0, uSeed + uTime * 2.0)) * 0.5 + 0.5;
     float diamonds = 0.65 + 0.35 * sin(along * 38.0 - uTime * 30.0);
     float fade = pow(1.0 - along, 1.8 + max(0.0, 1.0 - uThrottle) * 1.5);
-    float i = body * fade * (0.55 + 0.45 * n) * mix(1.0, diamonds, 0.35 * uCore);
+    // standing shock diamonds of a supersonic exhaust (nearly fixed to the nozzle)
+    float md = pow(0.5 + 0.5 * sin(along * 24.0 - uTime * 1.5), 6.0) * (1.0 - along * 0.6);
+    float shock = mix(1.0, 0.4 + 1.9 * md, uDiamond * mix(0.5, 1.0, uCore));
+    float i = body * fade * (0.55 + 0.45 * n) * mix(1.0, diamonds, 0.35 * uCore * (1.0 - uDiamond)) * shock;
     vec3 col = mix(uColor, uHot, pow(fade, 3.0) * uCore + uWarp * 0.4);
     gl_FragColor = vec4(col * i * (0.2 + uThrottle * 0.55) * (1.0 - uWarp * 0.35), 1.0);
   }
@@ -68,6 +71,7 @@ export class EngineFlame {
           uCore: { value: core },
           uSeed: { value: seed },
           uWarp: { value: 0 },
+          uDiamond: { value: 0 },
           uColor: { value: color },
           uHot: { value: hot },
         },
@@ -115,18 +119,23 @@ export class EngineFlame {
     this.setState(0.3, 0, 0);
   }
 
-  /** throttle 0..1.5 (boost), charge 0..1, warp 0..1 */
-  setState(throttle: number, charge: number, warp: number): void {
-    const t = Math.max(0.05, throttle);
-    const len = this.baseLength * Math.min(1.05, 0.3 + t * 0.95 - warp * 0.25);
+  /**
+   * throttle 0..1.5 (boost), charge 0..1, warp 0..1; lengthMul stretches the plume, diamonds
+   * 0..1 shows shock diamonds, kill 0..1 snuffs the flame out (warp drive: no exhaust at all).
+   */
+  setState(throttle: number, charge: number, warp: number, lengthMul = 1, diamonds = 0, kill = 0): void {
+    this.group.visible = kill < 0.985;
+    const t = Math.max(0.05, throttle) * (1 - kill);
+    const len = this.baseLength * Math.min(1.05, 0.3 + t * 0.95 - warp * 0.25) * lengthMul * (1 - kill * 0.7);
     const r = this.radius;
     this.core.scale.set(r * 0.42, r * 0.42, len * 0.55);
     this.plume.scale.set(r * (0.8 + charge * 0.3), r * (0.8 + charge * 0.3), len);
     for (const m of [this.coreMat, this.plumeMat]) {
       m.uniforms.uThrottle.value = Math.min(1.5, t + charge * 0.6);
       m.uniforms.uWarp.value = warp;
+      m.uniforms.uDiamond.value = diamonds;
     }
-    this.glowMat.uniforms.uIntensity.value = 0.08 + t * 0.14 + charge * 0.5 + warp * 0.15;
+    this.glowMat.uniforms.uIntensity.value = (0.08 + t * 0.14 + charge * 0.5 + warp * 0.15) * (1 - kill);
   }
 
   update(time: number): void {
@@ -134,7 +143,8 @@ export class EngineFlame {
     this.plumeMat.uniforms.uTime.value = time;
   }
 
-  setColor(core: THREE.Color, plume: THREE.Color): void {
+  setColor(core: THREE.Color, plume: THREE.Color, glow?: THREE.Color): void {
+    if (glow) this.glowMat.uniforms.uColor.value.copy(glow);
     this.coreMat.uniforms.uColor.value.copy(core);
     this.plumeMat.uniforms.uColor.value.copy(plume);
   }

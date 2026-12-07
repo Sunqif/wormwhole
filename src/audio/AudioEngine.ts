@@ -25,6 +25,10 @@ export class AudioEngine {
   private engineOsc: OscillatorNode[] = [];
   private hissGain!: GainNode;
   private hissFilter!: BiquadFilterNode;
+  /** Warp-drive hum: a deep, slowly beating drone (the curvature field), no exhaust roar. */
+  private warpGain!: GainNode;
+  private warpOsc: OscillatorNode[] = [];
+  private warpFilter!: BiquadFilterNode;
 
   private chargeNodes: { osc: OscillatorNode; osc2: OscillatorNode; lfo: OscillatorNode; gain: GainNode; lfoGain: GainNode } | null = null;
   private tunnelNodes: { src: AudioBufferSourceNode; filter: BiquadFilterNode; gain: GainNode; drone: OscillatorNode; droneGain: GainNode; lfo: OscillatorNode; pulse: OscillatorNode } | null = null;
@@ -185,20 +189,46 @@ export class AudioEngine {
     this.hissGain.gain.value = 0;
     hiss.connect(this.hissFilter).connect(this.hissGain).connect(this.master);
     hiss.start();
+
+    this.warpGain = ctx.createGain();
+    this.warpGain.gain.value = 0;
+    this.warpGain.connect(this.master);
+    this.warpGain.connect(this.reverbSend);
+    this.warpFilter = ctx.createBiquadFilter();
+    this.warpFilter.type = 'lowpass';
+    this.warpFilter.frequency.value = 260;
+    this.warpFilter.connect(this.warpGain);
+    for (const [type, f, g] of [['sine', 36, 0.6], ['sine', 36.7, 0.5], ['triangle', 72.2, 0.18], ['sine', 216, 0.05]] as [OscillatorType, number, number][]) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      const og = ctx.createGain();
+      og.gain.value = g;
+      o.connect(og).connect(this.warpFilter);
+      o.start();
+      this.warpOsc.push(o);
+    }
   }
 
-  /** throttle 0..1.5, speed in world units/s, warp 0..1 */
-  setEngine(throttle: number, speed: number, warp: number): void {
+  /**
+   * throttle 0..1.5, speed in world units/s, warp 0..1, drive tier 0..3 (continuous):
+   * the jet roars; from supersonic on the exhaust is silent; the warp drive hums.
+   */
+  setEngine(throttle: number, speed: number, warp: number, drive = 0): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
     const thr = Math.min(1.5, Math.max(0, throttle));
-    this.engineGain.gain.setTargetAtTime(0.1 + thr * 0.16 + warp * 0.08, t, 0.15);
+    const roar = 1 - Math.min(1, Math.max(0, (drive - 0.25) / 0.6));
+    const hum = Math.min(1, Math.max(0, (drive - 2.2) / 0.7));
+    this.warpGain.gain.setTargetAtTime(hum * 0.22, t, 0.4);
+    this.warpFilter.frequency.setTargetAtTime(180 + hum * 260 + Math.min(speed, 6000) * 0.03, t, 0.5);
+    this.engineGain.gain.setTargetAtTime((0.1 + thr * 0.16) * roar + warp * 0.08, t, 0.15);
     this.engineFilter.frequency.setTargetAtTime(160 + thr * 520 + Math.min(speed, 1500) * 0.4 + warp * 600, t, 0.2);
     const pitch = 1 + thr * 0.35 + warp * 0.5;
     this.engineOsc[0].frequency.setTargetAtTime(48 * pitch, t, 0.3);
     this.engineOsc[1].frequency.setTargetAtTime(48.6 * pitch, t, 0.3);
     this.engineOsc[2].frequency.setTargetAtTime(96.3 * pitch, t, 0.3);
-    this.hissGain.gain.setTargetAtTime(0.015 + thr * 0.05 + Math.min(speed, 1500) / 1500 * 0.05, t, 0.2);
+    this.hissGain.gain.setTargetAtTime((0.015 + thr * 0.05 + Math.min(speed, 1500) / 1500 * 0.05) * roar, t, 0.2);
     this.hissFilter.frequency.setTargetAtTime(700 + thr * 900 + warp * 2000, t, 0.2);
   }
 
@@ -376,6 +406,44 @@ export class AudioEngine {
     g.connect(this.reverbSend);
     n.start(t);
     n.stop(t + duration + 0.4);
+  }
+
+  /** Drive tier change: a soft whoosh up or down; 'morph' adds the airframe's servo clunks. */
+  driveShift(up: boolean, morph = false): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const n = this.noiseSource(this.noiseBuf, false);
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 2;
+    f.frequency.setValueAtTime(up ? 400 : 2400, t);
+    f.frequency.exponentialRampToValueAtTime(up ? 2400 : 300, t + 0.5);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.18, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+    n.connect(f).connect(g).connect(this.sfxBus);
+    n.start(t);
+    n.stop(t + 0.65);
+    if (morph) {
+      for (let i = 0; i < 3; i++) {
+        const o = ctx.createOscillator();
+        o.type = 'square';
+        o.frequency.value = 70 + i * 25;
+        const og = ctx.createGain();
+        const t0 = t + 0.08 + i * 0.16;
+        og.gain.setValueAtTime(0.0001, t0);
+        og.gain.exponentialRampToValueAtTime(0.09, t0 + 0.01);
+        og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.09);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 500;
+        o.connect(lp).connect(og).connect(this.sfxBus);
+        o.start(t0);
+        o.stop(t0 + 0.1);
+      }
+    }
   }
 
   // ----------------------------------------------------------------- tunnel

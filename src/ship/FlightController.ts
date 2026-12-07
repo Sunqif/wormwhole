@@ -3,6 +3,32 @@ import type { Input } from '../core/Input';
 import type { Ship } from './Ship';
 import { clamp, damp } from '../utils/math';
 
+/** Drive tiers: jet, supersonic, super boost, warp (curvature) drive. */
+export const enum DriveTier {
+  Jet = 0,
+  Supersonic = 1,
+  Super = 2,
+  Warp = 3,
+}
+
+export interface TierSpec {
+  cruise: number;
+  max: number;
+  boost: number;
+  /** seconds to reach max speed from rest */
+  spool: number;
+  turn: number;
+  /** energy per second (negative = drain) */
+  energy: number;
+}
+
+export const TIERS: TierSpec[] = [
+  { cruise: 60, max: 260, boost: 2, spool: 2.6, turn: 1, energy: 6 },
+  { cruise: 260, max: 720, boost: 1.6, spool: 2.8, turn: 0.9, energy: 3 },
+  { cruise: 800, max: 1900, boost: 1.5, spool: 3.2, turn: 0.75, energy: -2.5 },
+  { cruise: 2600, max: 6400, boost: 1.35, spool: 3.6, turn: 0.55, energy: -6 },
+];
+
 export interface FlightTuning {
   cruiseSpeed: number;
   maxSpeed: number;
@@ -15,7 +41,8 @@ export interface FlightTuning {
 /**
  * Arcade-style 6DOF free flight:
  *  W/S thrust & brake, A/D strafe (with banking), Q/E roll,
- *  mouse steers (pointer-lock deltas or cursor offset from centre), Shift boosts.
+ *  mouse steers (pointer-lock deltas or cursor offset from centre), Shift boosts,
+ *  1-4 select the drive tier (jet, supersonic, super boost, warp drive).
  */
 export class FlightController {
   readonly tuning: FlightTuning = {
@@ -28,6 +55,10 @@ export class FlightController {
   };
   speedMultiplier = 1;
   speed = 60;
+  /** Selected drive tier. */
+  tier: DriveTier = DriveTier.Jet;
+  /** Smoothed, continuous tier (0..3) for visuals and sound. */
+  tierBlend = 0;
   boosting = false;
   /** Smoothed thrust command 0..1.5 shown as ENGINE POWER. */
   enginePower = 0.3;
@@ -46,6 +77,12 @@ export class FlightController {
     this.strafe = 0;
     this.yawRate = this.pitchRate = this.rollRate = 0;
     this.enginePower = 0.3;
+    this.tier = DriveTier.Jet;
+    this.tierBlend = 0;
+  }
+
+  get spec(): TierSpec {
+    return TIERS[this.tier];
   }
 
   /** Match internal speed to the ship's current velocity (when handing control back from autopilot). */
@@ -57,22 +94,26 @@ export class FlightController {
 
   update(dt: number, input: Input, ship: Ship, energy: number, md: { dx: number; dy: number }): void {
     const t = this.tuning;
+    const spec = TIERS[this.tier];
+    this.tierBlend += (this.tier - this.tierBlend) * damp(1.6, dt);
     const thrust = input.axis('KeyW', 'KeyS');
     const boostWanted = input.isDown('ShiftLeft') || input.isDown('ShiftRight');
     this.boosting = boostWanted && energy > 1 && thrust >= 0;
-    const maxSpeed = t.maxSpeed * this.speedMultiplier * (this.boosting ? t.boostMultiplier : 1);
+    const m = this.speedMultiplier;
+    const maxSpeed = spec.max * m * (this.boosting ? spec.boost : 1);
+    const accel = (spec.max / spec.spool) * m;
 
     if (thrust > 0) {
-      this.speed += t.accel * this.speedMultiplier * (this.boosting ? 3 : 1) * dt;
+      this.speed += accel * (this.boosting ? 2 : 1) * dt;
     } else if (thrust < 0) {
-      this.speed -= t.accel * 1.4 * this.speedMultiplier * dt;
+      this.speed -= Math.max(accel, t.accel) * 1.4 * dt;
     } else {
-      // drift back toward cruise speed
-      const target = t.cruiseSpeed * this.speedMultiplier;
-      this.speed += (target - this.speed) * damp(0.35, dt);
+      // drift toward the tier's cruise speed (slowly up, quicker down)
+      const target = spec.cruise * m;
+      this.speed += (target - this.speed) * damp(this.speed < target ? 0.5 : 0.8, dt);
     }
-    if (this.speed > maxSpeed) this.speed += (maxSpeed - this.speed) * damp(2.5, dt);
-    this.speed = clamp(this.speed, -40, t.maxSpeed * this.speedMultiplier * t.boostMultiplier * 1.05);
+    if (this.speed > maxSpeed) this.speed += (maxSpeed - this.speed) * damp(1.4, dt);
+    this.speed = clamp(this.speed, -40, TIERS[DriveTier.Warp].max * m * 1.5);
 
     const strafeTarget = input.axis('KeyD', 'KeyA') * t.strafeSpeed * Math.max(0.6, this.speedMultiplier);
     this.strafe += (strafeTarget - this.strafe) * damp(3, dt);
@@ -97,8 +138,9 @@ export class FlightController {
     const rollCmd = input.axis('KeyQ', 'KeyE');
 
     const resp = input.pointerLocked ? 14 : 5;
-    this.yawRate += (yawCmd * t.turnRate - this.yawRate) * damp(resp, dt);
-    this.pitchRate += (pitchCmd * t.turnRate - this.pitchRate) * damp(resp, dt);
+    const turn = t.turnRate * spec.turn;
+    this.yawRate += (yawCmd * turn - this.yawRate) * damp(resp, dt);
+    this.pitchRate += (pitchCmd * turn - this.pitchRate) * damp(resp, dt);
     this.rollRate += (rollCmd * 1.8 - this.rollRate) * damp(4, dt);
 
     const q = ship.group.quaternion;
@@ -113,7 +155,7 @@ export class FlightController {
     ship.group.position.addScaledVector(ship.velocity, dt);
 
     // Visual banking & throttle
-    ship.bank = clamp(-this.yawRate * 0.55 - this.strafe / t.strafeSpeed * 0.45, -0.9, 0.9);
+    ship.bank = clamp(-this.yawRate * 0.55 / spec.turn - this.strafe / t.strafeSpeed * 0.45, -0.9, 0.9);
     ship.pitchLean = clamp(this.pitchRate * 0.12, -0.25, 0.25);
     const power = thrust > 0 ? (this.boosting ? 1.5 : 1) : thrust < 0 ? 0.08 : 0.35;
     this.enginePower += (power - this.enginePower) * damp(3, dt);

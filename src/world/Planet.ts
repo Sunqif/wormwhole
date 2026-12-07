@@ -18,6 +18,9 @@ export interface PlanetOptions {
   tilt?: number;
   /** Night-side fill light (sky ambient). */
   fill?: THREE.Color;
+  /** Map labels. */
+  name?: string;
+  nameZh?: string;
 }
 
 const KIND_INDEX: Record<PlanetKind, number> = { gas: 0, rocky: 1, ocean: 2, ice: 3 };

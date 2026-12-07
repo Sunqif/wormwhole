@@ -23,6 +23,13 @@ export interface HudData {
   boosting: boolean;
 }
 
+export const DRIVE_TIERS: [string, string][] = [
+  ['喷气', 'JET'],
+  ['超音速', 'SUPERSONIC'],
+  ['超级推进', 'OVERDRIVE'],
+  ['曲率驱动', 'WARP DRIVE'],
+];
+
 /** The cockpit HUD overlay (DOM). */
 export class HUD {
   readonly root: HTMLElement;
@@ -30,6 +37,7 @@ export class HUD {
   readonly btnDemo: HTMLButtonElement;
   readonly btnDirector: HTMLButtonElement;
   readonly btnMute: HTMLButtonElement;
+  readonly btnMap: HTMLButtonElement;
   readonly btnHud: HTMLButtonElement;
   readonly volume: HTMLInputElement;
 
@@ -69,6 +77,9 @@ export class HUD {
   private readonly targetArrow: HTMLElement;
   private readonly damage: HTMLElement;
   private readonly hints: HTMLElement;
+  private readonly driveChips: HTMLElement[] = [];
+  private readonly driveName: HTMLElement;
+  private driveShown = -1;
   private titleTimer = 0;
   private toastTimer = 0;
   private alertTimer = 0;
@@ -103,7 +114,8 @@ export class HUD {
     // ---- top-right controls
     this.btnDemo = el('button', { class: 'btn primary', title: '播放完整跃迁演示 Play the full cinematic jump (T)', html: bi('自动演示', 'AUTO DEMO') });
     this.btnDirector = el('button', { class: 'btn', title: '导演模式 Director mode (Tab)', html: bi('导演', 'DIRECTOR') });
-    this.btnMute = el('button', { class: 'btn', title: '静音 Mute (M)', html: bi('声音', 'SOUND') });
+    this.btnMute = el('button', { class: 'btn', title: '静音 Mute (V)', html: bi('声音', 'SOUND') });
+    this.btnMap = el('button', { class: 'btn', title: '星图 System map (M)', html: bi('星图', 'MAP') });
     this.btnHud = el('button', { class: 'btn', title: '显示/隐藏界面 Toggle HUD (H)', html: bi('界面', 'HUD') });
     this.volume = el('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0.7', title: 'Volume' });
     this.fps = el('div', { class: 'fps' });
@@ -111,6 +123,7 @@ export class HUD {
       this.fps,
       this.btnDemo,
       this.btnDirector,
+      this.btnMap,
       el('div', { class: 'volume' }, [this.btnMute, this.volume]),
       this.btnHud,
     ]);
@@ -131,10 +144,19 @@ export class HUD {
         el('div', { class: 'meter-head' }, [el('span', { class: 'label', html: label }), val]),
         Array.isArray(bar) ? bar[0] : el('div', { class: seg ? 'bar segmented' : 'bar' }, [bar]),
       ]);
+    const chips = el('div', { class: 'drive-chips' });
+    DRIVE_TIERS.forEach(([zh, en], i) => {
+      const c = el('div', { class: 'drive-chip', title: `${zh} · ${en} (${i + 1})`, html: `<b>${i + 1}</b><span>${zh}</span>` });
+      this.driveChips.push(c);
+      chips.append(c);
+    });
+    this.driveName = el('span', { class: 'value drive-name' });
     const left = el('div', { class: 'panel hud-side hud-left' }, [
       ...corners(),
       el('div', { class: 'label', html: bi('速度', 'SPEED') }),
       el('div', { class: 'speed-row' }, [this.speedNum, this.speedUnit]),
+      el('div', { class: 'meter-head' }, [el('span', { class: 'label', html: bi('推进档位', 'DRIVE') }), this.driveName]),
+      chips,
       meter(bi('引擎功率', 'ENGINE'), this.engineVal, this.engineBar, true),
       meter(bi('能量', 'ENERGY'), this.energyVal, [this.energyBarWrap]),
       el('div', { class: 'divider' }),
@@ -196,7 +218,9 @@ export class HUD {
       html: [
         '<span><kbd>W A S D</kbd><span class="zh">推进 / 平移</span></span>',
         '<span><kbd>MOUSE</kbd><span class="zh">转向 · 右键环视</span></span>',
+        '<span><kbd>1-4</kbd><span class="zh">推进档位</span></span>',
         '<span><kbd>SHIFT</kbd><span class="zh">加速</span></span>',
+        '<span><kbd>M</kbd><span class="zh">星图</span></span>',
         '<span><kbd>SPACE</kbd><span class="zh">跃迁</span></span>',
         '<span><kbd>TAB</kbd><span class="zh">导演</span></span>',
         '<span><kbd>ESC</kbd><span class="zh">暂停</span></span>',
@@ -206,6 +230,21 @@ export class HUD {
 
     this.root.append(this.damage, reticle, this.target, brand, this.topBar, left, right, center, this.countdown, this.titleCard, this.toastEl, this.hints);
     parent.append(this.root);
+  }
+
+  /** Drive tier (0..3) and whether it is locked out (sequence running / no energy). */
+  setDrive(tier: number, locked = false): void {
+    const key = tier + (locked ? 10 : 0);
+    if (key === this.driveShown) return;
+    this.driveShown = key;
+    this.driveChips.forEach((c, i) => {
+      c.classList.toggle('active', i === tier);
+      c.classList.toggle('past', i < tier);
+      c.classList.toggle('locked', locked);
+    });
+    const [zh, en] = DRIVE_TIERS[tier];
+    setHtml(this.driveName, bi(zh, en));
+    this.driveName.dataset.tier = String(tier);
   }
 
   setAccent(hex: string, rgb: [number, number, number], hex2: string): void {

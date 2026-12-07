@@ -7,13 +7,15 @@ const CONTROLS = [
   ['MOUSE', '转向（点击锁定）', 'Steer'],
   ['RMB drag', '自由视角', 'Free look'],
   ['SHIFT', '加速', 'Boost'],
+  ['1 – 4', '推进档位', 'Drive tier'],
+  ['M', '星图', 'System map'],
   ['Q / E', '翻滚', 'Roll'],
   ['SPACE', '启动跃迁', 'Engage warp'],
   ['ESC', '暂停', 'Pause'],
   ['R', '重置场景', 'Reset'],
   ['T', '自动演示', 'Auto demo'],
   ['TAB', '导演模式', 'Director'],
-  ['M / H', '静音 · 界面', 'Mute · HUD'],
+  ['V / H', '静音 · 界面', 'Mute · HUD'],
 ];
 
 function controlsGrid(): HTMLElement {

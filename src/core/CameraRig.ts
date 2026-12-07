@@ -90,7 +90,8 @@ export class CameraRig {
     this.tmp.set(0, 1, 0).applyQuaternion(q);
     this.desiredLook.addScaledVector(this.tmp, 2.2 * Math.sqrt(this.distance));
     this.desiredUp.copy(this.tmp);
-    this.desiredFov = this.baseFov + clamp(speed / 900, 0, 1) * 22;
+    // widen with speed on a log scale, from a jet's cruise up to the warp drive
+    this.desiredFov = this.baseFov + clamp(Math.log(1 + speed / 120) / Math.log(1 + 6400 / 120), 0, 1) * 26;
   }
 
   /** Orbit/side shot around a point. */

@@ -7,6 +7,8 @@ import { Nebula } from './Nebula';
 import { DustClouds } from './DustClouds';
 import { Galaxy } from './Galaxy';
 import { AsteroidField } from './Asteroids';
+import { BlackHole } from './BlackHole';
+import { Comet } from './Comet';
 
 export type UniverseId = 'origin' | 'destination';
 
@@ -39,8 +41,24 @@ export interface UniverseDefinition {
     tint: THREE.Color;
     corridorRadius: number;
   };
+  blackHole?: { position: THREE.Vector3; rs: number; tilt: THREE.Euler; name: string; nameZh: string };
+  comets?: { position: THREE.Vector3; velocity: THREE.Vector3; length: number; name: string; nameZh: string }[];
   ambient: THREE.Color;
   dustColor: THREE.Color;
+}
+
+export type MapBodyKind = 'sun' | 'planet' | 'blackhole' | 'comet' | 'wormhole' | 'asteroids';
+
+/** A body as drawn on the navigation map. */
+export interface MapBody {
+  kind: MapBodyKind;
+  name: string;
+  nameZh: string;
+  position: THREE.Vector3;
+  radius: number;
+  /** For comets: tail direction; for asteroid fields: half extents. */
+  extra?: THREE.Vector3;
+  color: string;
 }
 
 /**
@@ -66,6 +84,8 @@ export class Universe {
   private readonly suns: Sun[] = [];
   private readonly galaxy?: Galaxy;
   readonly asteroids: AsteroidField;
+  readonly blackHole?: BlackHole;
+  readonly comets: Comet[] = [];
   private readonly cubeCamera: THREE.CubeCamera;
   private nebulaDensity = 1;
 
@@ -136,14 +156,25 @@ export class Universe {
       this.bgScene.add(this.galaxy.group);
     }
 
+    if (def.blackHole) {
+      this.blackHole = new BlackHole({ position: def.blackHole.position, rs: def.blackHole.rs, tilt: def.blackHole.tilt });
+      this.blackHole.setEnvironment(this.cubeTargetLazy().texture);
+      this.bgScene.add(this.blackHole.group);
+    }
+    for (const [i, c] of (def.comets ?? []).entries()) {
+      const comet = new Comet({ position: c.position, velocity: c.velocity, sun: primary.position, length: c.length, seed: def.seed + i });
+      this.comets.push(comet);
+      this.bgScene.add(comet.group);
+    }
+
     this.asteroids = new AsteroidField({
       count: def.asteroids.count,
       seed: def.seed + 3,
       center: def.asteroids.center,
       extent: def.asteroids.extent,
       tint: def.asteroids.tint,
-      minScale: 0.6,
-      maxScale: 9,
+      minScale: 1.4,
+      maxScale: 11,
       corridor: {
         from: def.spawn.position.clone().addScaledVector(def.spawn.forward, -400),
         to: def.wormhole.position,
@@ -152,13 +183,37 @@ export class Universe {
     });
     this.fgGroup.add(this.asteroids.group);
 
-    this.cubeTarget = new THREE.WebGLCubeRenderTarget(1024, {
-      type: THREE.HalfFloatType,
-      generateMipmaps: true,
-      minFilter: THREE.LinearMipmapLinearFilter,
-    });
-    this.cubeTarget.texture.userData.shared = true;
+    this.cubeTarget = this.cubeTargetLazy();
     this.cubeCamera = new THREE.CubeCamera(1, 60000, this.cubeTarget);
+  }
+
+  private cubeTargetStore?: THREE.WebGLCubeRenderTarget;
+  private cubeTargetLazy(): THREE.WebGLCubeRenderTarget {
+    if (!this.cubeTargetStore) {
+      this.cubeTargetStore = new THREE.WebGLCubeRenderTarget(1024, {
+        type: THREE.HalfFloatType,
+        generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter,
+      });
+      this.cubeTargetStore.texture.userData.shared = true;
+    }
+    return this.cubeTargetStore;
+  }
+
+  /** Everything worth showing on the navigation map. */
+  mapBodies(): MapBody[] {
+    const d = this.def;
+    const out: MapBody[] = [];
+    d.suns.forEach((s, i) => out.push({ kind: 'sun', name: i ? 'COMPANION STAR' : 'PRIMARY STAR', nameZh: i ? '伴星' : '主恒星', position: s.position, radius: s.radius, color: '#ffd9a0' }));
+    for (const p of d.planets) {
+      const c = p.colorB;
+      out.push({ kind: 'planet', name: p.name ?? 'PLANET', nameZh: p.nameZh ?? '行星', position: p.position, radius: p.radius, color: `rgb(${(c.r * 255) | 0},${(c.g * 255) | 0},${(c.b * 255) | 0})` });
+    }
+    if (d.blackHole) out.push({ kind: 'blackhole', name: d.blackHole.name, nameZh: d.blackHole.nameZh, position: d.blackHole.position, radius: d.blackHole.rs * 13, color: '#ff9a4a' });
+    (d.comets ?? []).forEach((c, i) => out.push({ kind: 'comet', name: c.name, nameZh: c.nameZh, position: c.position, radius: 40, extra: this.comets[i].tailDir.clone().multiplyScalar(c.length), color: '#9cc8ff' }));
+    out.push({ kind: 'asteroids', name: 'ASTEROID FIELD', nameZh: '小行星带', position: d.asteroids.center, radius: 0, extra: d.asteroids.extent, color: '#8a8f99' });
+    out.push({ kind: 'wormhole', name: 'WORMHOLE', nameZh: '虫洞', position: d.wormhole.position, radius: 150, color: '#7fe8ff' });
+    return out;
   }
 
   /** Render the far universe into a cube map (used for lensing fallback, the wormhole throat view and reflections). */
@@ -167,7 +222,11 @@ export class Universe {
     this.skyGroup.position.copy(p);
     this.stars.update(0, p, 1);
     this.cubeCamera.position.copy(p);
+    // the black hole samples this very cube map: keep it out of its own probe
+    const bh = this.blackHole?.group.visible ?? false;
+    if (this.blackHole) this.blackHole.group.visible = false;
     this.cubeCamera.update(renderer, this.bgScene);
+    if (this.blackHole) this.blackHole.group.visible = bh;
     if (this.envMap) this.envMap.dispose();
     this.envMap = pmrem.fromCubemap(this.cubeTarget.texture).texture;
   }
@@ -181,6 +240,8 @@ export class Universe {
     for (const p of this.planets) p.group.visible = !on;
     for (const s of this.suns) s.group.visible = !on;
     if (this.galaxy) this.galaxy.group.visible = !on;
+    if (this.blackHole) this.blackHole.group.visible = !on;
+    for (const c of this.comets) c.group.visible = !on;
     this.fgGroup.visible = !on;
   }
 
@@ -201,6 +262,8 @@ export class Universe {
     for (const p of this.planets) p.update(dt, time);
     for (const s of this.suns) s.update(time);
     this.galaxy?.update(dt, pixelRatio);
+    this.blackHole?.update(time);
+    for (const c of this.comets) c.update(time);
     if (active) this.asteroids.update(dt);
   }
 
@@ -213,6 +276,8 @@ export class Universe {
     for (const s of this.suns) s.dispose();
     this.galaxy?.dispose();
     this.asteroids.dispose();
+    this.blackHole?.dispose();
+    for (const c of this.comets) c.dispose();
     this.cubeTarget.dispose();
     this.envMap?.dispose();
   }
