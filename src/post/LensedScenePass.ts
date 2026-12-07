@@ -103,7 +103,7 @@ const LENS_FRAG = /* glsl */ `
   // space), cross-faded so the wrap never shows. Each layer also turns a little as it streams
   // out (a vortex), and is motion-blurred along its own flow with a spectral spread, so stars
   // stretch into rainbow-fringed streaks that come out of the light ahead.
-  vec3 fetchFlow(vec3 d) {
+  vec3 fetchFlow(vec3 d, bool lite) {
     float co = dot(d, uVelDir);
     vec3 perp = d - uVelDir * co;
     float pl = length(perp);
@@ -126,6 +126,7 @@ const LENS_FRAG = /* glsl */ `
       float ang = uTwist * (ph - 0.5);
       vec3 pr = pn * cos(ang) + axB * sin(ang);
       for (int i = 0; i < 7; i++) {
+        if (lite && i > 0) break;
         float f = float(i) / 6.0;
         float k = kL * exp(-uSmear * 0.5 * f);
         float th = 2.0 * atan(t, k);
@@ -138,12 +139,17 @@ const LENS_FRAG = /* glsl */ `
     return acc / wsum;
   }
 
-  // Warp bubble: the front cap of a sphere around the ship's nose, like a curved pane of bent
-  // space it pushes ahead of itself. Seen from behind the ship through the shell, the view is
-  // refracted (strongly toward the rim, like looking through a curved lens), the flowing light
-  // ahead is mirrored in its surface, a thin-film sheen runs over it and bright lines of light
-  // slide from its apex out to the rim. Returns the light the shell adds; bends d in place.
+  // Space bent ahead of the ship: at these speeds the space in front of the nose piles up into a
+  // curved zone of distortion (the front cap of a sphere around the nose, with no surface of
+  // its own). Light passing through it is bent (more toward its border, the view bulging like
+  // a lens), stirred by turbulence that streams outward with the flow, and split slightly by
+  // wavelength; the light it bends is focused into thin flowing caustics and glints along its
+  // curve. Returns the light it adds; bends d in place and leaves the dispersion in gDisp*.
+  float gDisp;
+  vec3 gDispR;
+  vec3 gDispB;
   vec3 warpBubble(inout vec3 d) {
+    gDisp = 0.0;
     vec3 oc = uCamPos - uBubblePos;
     float b = dot(oc, d);
     float h = b * b - (dot(oc, oc) - uBubbleR * uBubbleR);
@@ -152,37 +158,43 @@ const LENS_FRAG = /* glsl */ `
     if (th <= 0.0) return vec3(0.0);
     vec3 n = normalize(uCamPos + d * th - uBubblePos);
     float cn = dot(n, uVelDir);
-    float cap = smoothstep(0.5, 0.78, cn);
+    float cap = smoothstep(0.42, 0.8, cn);
     if (cap <= 0.0) return vec3(0.0);
     vec3 radial = n - uVelDir * cn;
     float rl = length(radial);
     vec3 rn = rl > 1e-4 ? radial / rl : vec3(0.0);
-    float edge = 1.0 - smoothstep(0.55, 1.0, cn);
+    vec3 axB = cross(uVelDir, rn);
+    float edge = 1.0 - smoothstep(0.5, 1.0, cn);
+    float lat = acos(clamp(cn, -1.0, 1.0));
+    float amt = uBubble * cap;
+    // turbulence carried outward with the streaming space
+    vec3 q = rn * 2.2 + vec3(0.0, 0.0, lat * 5.0 - uFlowTime * 1.6);
+    float nA = snoise(q);
+    float nB = snoise(q + vec3(17.3, 4.1, 0.0));
+    vec3 off = -rn * (0.03 + 0.26 * edge) + (rn * nA + axB * nB) * (0.03 + 0.06 * edge);
     vec3 dIn = d;
-    // refraction: the curved shell acts like a convex lens, the space seen through it bulges
-    // toward the viewer, strongest toward its border
-    d = normalize(d - rn * 0.2 * edge * uBubble * cap);
-    float fres = pow(clamp(1.0 - abs(dot(dIn, n)), 0.0, 1.0), 2.5);
-    // reflection: the shell mirrors the bright, streaming space ahead
+    d = normalize(dIn + off * amt);
+    gDisp = amt * (0.4 + 0.6 * edge);
+    gDispR = normalize(dIn + off * amt * 0.78);
+    gDispB = normalize(dIn + off * amt * 1.28);
+    // the bent space catches and throws back the bright light ahead
+    float fres = pow(clamp(1.0 - abs(dot(dIn, n)), 0.0, 1.0), 2.0);
     vec3 rd = normalize(reflect(dIn, rn) + uVelDir * 0.6);
     vec3 refl = fetchBg(aberrateDir(rd, uBeta)) * 1.6;
-    // lines of light sliding over the shell, apex to rim
-    float lat = acos(clamp(cn, -1.0, 1.0));
-    float bands = pow(0.5 + 0.5 * sin(lat * 14.0 - uFlowTime * 6.2832 * 1.2 + snoise(rn * 2.5 + vec3(0.0, 0.0, uFlowTime * 0.25)) * 1.6), 10.0);
-    vec3 film = 0.5 + 0.5 * cos(6.2832 * (fres * 1.3 + lat * 0.9 + vec3(0.0, 0.33, 0.67)));
-    vec3 sheen = mix(vec3(0.75, 0.86, 1.0), film, 0.45);
-    // glossy highlights: broad arcs of reflected light lying along the curve of the shell (upper
-    // left strong, lower right faint), the way light catches a curved pane of glass; they
-    // breathe with the drive and slide slowly around the shell
+    // caustics: thin filaments of focused light where the bending is strongest, streaming outward
+    float ca = 1.0 - abs(snoise(rn * 7.0 + vec3(0.0, 0.0, lat * 1.6 - uFlowTime * 1.3)));
+    float caustic = pow(ca, 28.0) * edge * smoothstep(0.15, 0.5, lat);
+    // glints along the curve (upper left strong, lower right faint), broken up by the turbulence
     vec3 camUp = normalize((uCamWorld * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
     vec3 camRight = normalize((uCamWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
     float sa = sin(uFlowTime * 0.15) * 0.25;
     vec3 h1 = normalize(camUp * cos(0.75 + sa) - camRight * sin(0.75 + sa));
-    float arc1 = exp(-pow((lat - 0.6) / 0.045, 2.0)) * pow(max(dot(rn, h1), 0.0), 4.0);
-    float arc2 = exp(-pow((lat - 0.5) / 0.035, 2.0)) * pow(max(dot(rn, -h1), 0.0), 8.0);
-    float glint = arc1 + arc2 * 0.45;
-    vec3 add = refl * sheen * (0.03 + 0.45 * fres) + mix(vec3(0.9, 0.95, 1.0), film, 0.35) * glint * (0.12 + min(refl, vec3(2.0)) * 0.9) + sheen * bands * (0.012 + 0.04 * edge);
-    return add * uBubble * cap;
+    float arc1 = exp(-pow((lat - 0.6) / 0.05, 2.0)) * pow(max(dot(rn, h1), 0.0), 3.0);
+    float arc2 = exp(-pow((lat - 0.5) / 0.04, 2.0)) * pow(max(dot(rn, -h1), 0.0), 6.0);
+    float glint = (arc1 + arc2 * 0.5) * (0.35 + 0.9 * smoothstep(-0.3, 0.7, nA));
+    vec3 cool = vec3(0.82, 0.9, 1.0);
+    vec3 add = refl * (0.04 + 0.5 * fres) + cool * glint * (0.15 + min(refl, vec3(2.0)) * 1.1) + (cool + min(refl, vec3(2.0)) * 0.5) * caustic * 0.14;
+    return add * amt;
   }
 
   void main() {
@@ -209,8 +221,15 @@ const LENS_FRAG = /* glsl */ `
     }
     if (uEnabled < 0.5) {
       vec3 shell = vec3(0.0);
+      gDisp = 0.0;
       if (aberrate && uBubble > 0.001) shell = warpBubble(dObs);
-      vec3 base = aberrate ? fetchFlow(dObs) : texture2D(tBg, vUv).rgb;
+      vec3 base = aberrate ? fetchFlow(dObs, false) : texture2D(tBg, vUv).rgb;
+      if (aberrate && gDisp > 0.001) {
+        // colour fringes of the bent light (only the difference, so brightness is kept)
+        vec3 c0 = fetchFlow(dObs, true);
+        vec3 fr = vec3(fetchFlow(gDispR, true).r - c0.r, 0.0, fetchFlow(gDispB, true).b - c0.b);
+        base = max(base + fr * 0.35 * min(gDisp, 1.0), 0.0);
+      }
       gl_FragColor = vec4(base * tint + shell, 1.0);
       return;
     }

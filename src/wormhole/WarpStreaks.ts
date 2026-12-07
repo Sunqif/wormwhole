@@ -58,6 +58,7 @@ export class WarpStreaks {
         uTwist: { value: 0 },
         uIntensity: { value: 0 },
         uDensity: { value: 1 },
+        uClear: { value: 0 },
         uPixelRatio: { value: 1 },
         uResolution: { value: new THREE.Vector2(1, 1) },
         uHead: { value: new THREE.Color(0.92, 0.95, 1.0) },
@@ -66,7 +67,7 @@ export class WarpStreaks {
       vertexShader: /* glsl */ `
         attribute vec4 aData;
         attribute vec2 aExtra;
-        uniform float uTravel, uDepth, uLen, uRadius, uTwist, uPixelRatio, uDensity;
+        uniform float uTravel, uDepth, uLen, uRadius, uTwist, uPixelRatio, uDensity, uClear;
         uniform vec2 uResolution;
         varying float vY;
         varying float vX;
@@ -104,6 +105,9 @@ export class WarpStreaks {
           float pxLen = rad * (1.0 / max(-zHead, 1.0) - 1.0 / max(-zTail, 1.0)) * projectionMatrix[1][1] * uResolution.y;
           float streak = smoothstep(1.5, 7.0, pxLen);
           vA = far * far * (1.0 - smoothstep(-30.0, -3.0, zHead)) * keep * streak;
+          // streaks give way in the zone of bent space just ahead of the ship, so the distortion
+          // there is seen in the streaming sky behind it rather than covered by straight lines
+          vA *= 1.0 - uClear * (1.0 - smoothstep(0.1, 0.55, length(hc.xy / max(hc.w, 1e-3))));
           // distant stars are faint (inverse-square-ish), so the vanishing point stays a deep, clean void
           vB = (0.2 + aData.w * 1.2) * (0.06 + 0.94 * smoothstep(0.03, 0.5, pr)) * mix(0.85, 1.3, clamp(pr / 3.2, 0.0, 1.0));
           vT = aExtra.x;
@@ -154,6 +158,11 @@ export class WarpStreaks {
     u.uPixelRatio.value = pixelRatio;
     u.uResolution.value.set(width * 0.5, height * 0.5);
     this.mesh.visible = warp > 0.002;
+  }
+
+  /** 0..1 thinning of the streaks around the vanishing point (the distortion zone ahead). */
+  setClear(v: number): void {
+    this.material.uniforms.uClear.value = v;
   }
 
   setColor(c: THREE.Color): void {

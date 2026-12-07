@@ -693,6 +693,7 @@ export class App implements SequenceHost {
     const density = lerp(1, fx.inTransit ? 0.45 : 0.75, smoothstep(0.6, 1, wf));
     this.engine.renderer.getDrawingBufferSize(this.bufSize);
     this.warpStreaks.update(dt, vis * lerp(1, 0.8, smoothstep(0.6, 1, wf)) * (1 + fx.surge * 0.4), speed, 0.04 + fx.surge * 0.02, twist, density, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
+    this.warpStreaks.setClear(Math.min(1, fx.bubble) * 0.75);
     // the sky streams faster the harder the drive pushes
     this.flowTime += dt * (0.5 + fx.surge * 0.9) * (0.4 + 0.6 * smoothstep(0.1, 1, wf));
   }

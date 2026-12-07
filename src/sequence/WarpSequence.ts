@@ -495,7 +495,7 @@ export class WarpSequence {
         fx.twist = 0.55 * on;
         fx.ripple = on * (0.5 + 0.35 * surge);
         fx.spectral = 0.7 * on;
-        fx.bubble = smoothstep(0.3, 1.3, t) * (1 + 0.35 * surge);
+        fx.bubble = smoothstep(0.3, 1.3, t) * (1.05 + 0.4 * surge);
         fx.letterbox = 1;
         break;
       }
