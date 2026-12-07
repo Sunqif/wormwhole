@@ -92,7 +92,7 @@ npm run preview    # 本地预览 dist/
 - 远景星体与星云绘制在远裁剪面，行星会正确遮挡星光；行星带临边昏暗、窄晨昏线、夜面天光补光与软环影；确定性随机数（mulberry32）保证每次宇宙一致。
 - **Web Audio 程序化音效**：环境底噪、引擎、充能、虫洞开启、光速穿越呼啸、抵达冲击；音量与静音。浏览器要求首次点击后才能发声。
 - **无卡顿的跃迁准备**：Three.js 编译时会跳过不可见物体，所以启动时先把所有隐藏的效果（曲率场环、另一个宇宙的近景等）临时设为可见，统一编译着色器并上传缓冲，再恢复；整段跃迁过程中不再产生新的着色器程序。
-- **飞船**：可变后掠翼、全动鸭翼、外倾双垂尾、双发动机 + 12 片可动喷口鱼鳞片、侧进气道、带框气泡座舱、雷达罩与涂装；预留武器挂点（机头双炮口、翼下 4 个挂架、翼尖 2 个、背部炮塔座），以 `ship.hardpoints` 暴露给后续武器系统。
+- **飞船**：硬表面科幻战舰。机身用“分棱放样”建模：截面在需要的地方打出锐利折边（刀锋机鼻、侧棱、肩线、腹部倒角），折边之间与整个纵向保持光滑曲面——该硬的硬、该圆的圆，表面没有拼缝。两侧 12 面切削式引擎舱 + 机尾主引擎共三台主推进器，每台带切削护环、散热肋、深喉喷管、炽热喉环、塞式（气动塞）中心锥和可动鱼鳞片；另有两台矢量微推。光滑泪滴座舱嵌在机背，背脊装甲、尾部散热格栅；可变后掠翼为白色装甲板叠在暗色结构层上，带发光前缘与翼尖武器舱；能量导线沿侧棱、背脊和引擎舱环绕，随档位变色。四档变形保留；预留武器挂点（机头双炮管、翼下 4 个、翼尖 2 个、背部炮塔座），以 `ship.hardpoints` 暴露给后续武器系统。
 - **资源释放**：所有几何体、材质、渲染目标、CubeMap 都在 `dispose()` 中释放（冒烟测试验证 dispose 后 geometries / textures 归零）。
 
 ## 目录结构 / Project layout
@@ -104,7 +104,7 @@ src/
   core/                   Engine（渲染器/相机/循环）、Input、CameraRig
   world/                  Universe、definitions（两个宇宙）、SkyDome、Starfield、Planet、
                           Sun、Nebula、DustClouds、Galaxy、Asteroids、SpaceDust
-  ship/                   ShipModel、hullTextures、Ship、EngineFlame、EngineExhaust、
+  ship/                   ShipModel、Ship、EngineFlame、EngineExhaust、
                           WarpRings（曲率场环）、FlightController（四档推进）
   world/ (v2)             BlackHole（光线追踪黑洞）、Comet（彗星）
   ui/ (v2)                NavMap（雷达 + 星图）
