@@ -37,8 +37,14 @@ export interface StarfieldOptions {
 export class Starfield {
   readonly far: THREE.Points;
   readonly mid: THREE.Points;
+  /** A handful of prominent stars with a soft halo and faint diffraction spikes. */
+  readonly bright: THREE.Points;
+  /** Tiny, faint background galaxies (deep-field detail that gives the sky its scale). */
+  readonly galaxies: THREE.Points;
   private readonly farMat: THREE.ShaderMaterial;
   private readonly midMat: THREE.ShaderMaterial;
+  private readonly brightMat: THREE.ShaderMaterial;
+  private readonly galaxyMat: THREE.ShaderMaterial;
 
   constructor(opts: StarfieldOptions) {
     const r = rng(opts.seed);
@@ -61,7 +67,8 @@ export class Starfield {
     for (let i = 0; i < n; i++) {
       if (r() < bandFraction) {
         const ang = r() * Math.PI * 2;
-        const spread = (r() + r() + r() - 1.5) * 0.18;
+        // most band stars hug the plane tightly, a few spread into the wings
+        const spread = (r() + r() + r() - 1.5) * (r() < 0.6 ? 0.07 : 0.2);
         v.copy(tangentA).multiplyScalar(Math.cos(ang)).addScaledVector(tangentB, Math.sin(ang)).addScaledVector(band, spread).normalize();
       } else {
         randomOnSphere(r, v);
@@ -69,12 +76,11 @@ export class Starfield {
       v.multiplyScalar(8000);
       pos.set([v.x, v.y, v.z], i * 3);
       starColor(Math.pow(r(), 1.0 - (bias - 0.5)) , c);
-      // magnitude distribution: many faint, few bright
-      const mag = Math.pow(r(), 9.0);
-      const faint = r();
-      const bright = 0.12 + faint * faint * 0.5 + mag * 2.6;
+      // magnitude distribution (steep power law): a sea of faint stars, some medium, very few bright
+      const u = r();
+      const bright = 0.06 + 0.12 * u * u + 0.5 * Math.pow(u, 12) + 1.6 * Math.pow(u, 40);
       col.set([c.r * bright, c.g * bright, c.b * bright], i * 3);
-      size[i] = 2.0 + mag * 4.0;
+      size[i] = 1.4 + 1.4 * Math.pow(u, 6) + 2.6 * Math.pow(u, 40);
       phase[i] = r() * 100;
     }
     const g = new THREE.BufferGeometry();
@@ -101,7 +107,7 @@ export class Starfield {
         void main() {
           // no atmosphere in space: stars do not twinkle
           vColor = color;
-          vBig = smoothstep(2.4, 5.0, aSize);
+          vBig = smoothstep(2.6, 5.0, aSize);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
           // at infinity: behind every planet, moon and sun
@@ -118,8 +124,8 @@ export class Starfield {
           float d = dot(p, p);
           if (d > 1.0) discard;
           // tight optical point-spread: a sharp core, with a faint halo only on the brightest stars
-          float core = exp(-d * 16.0);
-          float halo = exp(-d * 4.0) * 0.18 * vBig;
+          float core = exp(-d * 12.0);
+          float halo = exp(-d * 4.0) * 0.12 * vBig;
           gl_FragColor = vec4(vColor * (core + halo) * uBrightness, 1.0);
         }
       `,
@@ -128,6 +134,136 @@ export class Starfield {
     this.far = new THREE.Points(g, this.farMat);
     this.far.frustumCulled = false;
     this.far.renderOrder = -900;
+
+    // ---------- bright stars ----------
+    {
+      const nb = 70;
+      const bp = new Float32Array(nb * 3);
+      const bc = new Float32Array(nb * 3);
+      const bs = new Float32Array(nb);
+      const ba = new Float32Array(nb);
+      for (let i = 0; i < nb; i++) {
+        randomOnSphere(r, v).multiplyScalar(7900);
+        bp.set([v.x, v.y, v.z], i * 3);
+        starColor(Math.pow(r(), 1.0 - (bias - 0.5)), c);
+        const b = 0.5 + Math.pow(r(), 3) * 1.6;
+        bc.set([c.r * b, c.g * b, c.b * b], i * 3);
+        bs[i] = 14 + Math.pow(r(), 2) * 26;
+        ba[i] = 0.25 + r() * 0.2;
+      }
+      const bg = new THREE.BufferGeometry();
+      bg.setAttribute('position', new THREE.BufferAttribute(bp, 3));
+      bg.setAttribute('color', new THREE.BufferAttribute(bc, 3));
+      bg.setAttribute('aSize', new THREE.BufferAttribute(bs, 1));
+      bg.setAttribute('aAngle', new THREE.BufferAttribute(ba, 1));
+      this.brightMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexColors: true,
+        uniforms: { uPixelRatio: { value: 1 }, uBrightness: { value: opts.brightness ?? 1 } },
+        vertexShader: /* glsl */ `
+          attribute float aSize;
+          attribute float aAngle;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying float vAngle;
+          void main() {
+            vColor = color;
+            vAngle = aAngle;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_Position.z = gl_Position.w * 0.999999;
+            gl_PointSize = aSize * uPixelRatio;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uBrightness;
+          varying vec3 vColor;
+          varying float vAngle;
+          void main() {
+            vec2 p = gl_PointCoord * 2.0 - 1.0;
+            float d = length(p);
+            if (d > 1.0) discard;
+            float cs = cos(vAngle), sn = sin(vAngle);
+            vec2 q = vec2(cs * p.x - sn * p.y, sn * p.x + cs * p.y);
+            // sharp core, soft optical halo, and thin, faint four-point diffraction spikes
+            float core = exp(-d * d * 260.0) * 1.6;
+            float halo = exp(-d * 9.0) * 0.16;
+            float spikes = (exp(-abs(q.y) * 90.0) * pow(1.0 - abs(q.x), 3.0) + exp(-abs(q.x) * 90.0) * pow(1.0 - abs(q.y), 3.0)) * 0.22;
+            float edge = 1.0 - smoothstep(0.75, 1.0, d);
+            gl_FragColor = vec4(vColor * (core + (halo + spikes) * edge) * uBrightness, 1.0);
+          }
+        `,
+      });
+      this.bright = new THREE.Points(bg, this.brightMat);
+      this.bright.frustumCulled = false;
+      this.bright.renderOrder = -890;
+    }
+
+    // ---------- distant galaxies ----------
+    {
+      const ng = 160;
+      const gp = new Float32Array(ng * 3);
+      const gc = new Float32Array(ng * 3);
+      const gs = new Float32Array(ng);
+      const gsh = new Float32Array(ng * 2);
+      for (let i = 0; i < ng; i++) {
+        // away from the galactic plane, where dust does not hide the deep universe
+        do randomOnSphere(r, v);
+        while (Math.abs(v.dot(band)) < 0.22 && r() < 0.85);
+        v.multiplyScalar(7800);
+        gp.set([v.x, v.y, v.z], i * 3);
+        c.setRGB(1.0, 0.86, 0.7).lerp(new THREE.Color(0.75, 0.82, 1.0), r());
+        const b = 0.08 + Math.pow(r(), 3) * 0.22;
+        gc.set([c.r * b, c.g * b, c.b * b], i * 3);
+        gs[i] = 5 + Math.pow(r(), 3) * 14;
+        // orientation, axis ratio (edge-on .. face-on)
+        gsh.set([r() * Math.PI, 0.18 + r() * 0.8], i * 2);
+      }
+      const gg = new THREE.BufferGeometry();
+      gg.setAttribute('position', new THREE.BufferAttribute(gp, 3));
+      gg.setAttribute('color', new THREE.BufferAttribute(gc, 3));
+      gg.setAttribute('aSize', new THREE.BufferAttribute(gs, 1));
+      gg.setAttribute('aShape', new THREE.BufferAttribute(gsh, 2));
+      this.galaxyMat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        vertexColors: true,
+        uniforms: { uPixelRatio: { value: 1 } },
+        vertexShader: /* glsl */ `
+          attribute float aSize;
+          attribute vec2 aShape;
+          uniform float uPixelRatio;
+          varying vec3 vColor;
+          varying vec2 vShape;
+          void main() {
+            vColor = color;
+            vShape = aShape;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_Position.z = gl_Position.w * 0.999999;
+            gl_PointSize = aSize * uPixelRatio;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec3 vColor;
+          varying vec2 vShape;
+          void main() {
+            vec2 p = gl_PointCoord * 2.0 - 1.0;
+            float cs = cos(vShape.x), sn = sin(vShape.x);
+            vec2 q = vec2(cs * p.x - sn * p.y, (sn * p.x + cs * p.y) / vShape.y);
+            float r2 = dot(q, q);
+            if (r2 > 1.0) discard;
+            // bright nucleus inside a soft elliptical disc
+            float g = exp(-r2 * 7.0) * 0.6 + exp(-r2 * 60.0) * 0.9;
+            gl_FragColor = vec4(vColor * g * (1.0 - r2), 1.0);
+          }
+        `,
+      });
+      this.galaxies = new THREE.Points(gg, this.galaxyMat);
+      this.galaxies.frustumCulled = false;
+      this.galaxies.renderOrder = -895;
+    }
 
     // ---------- mid layer (wrapping parallax box) ----------
     const m = Math.floor(n * 0.22);
@@ -191,6 +327,8 @@ export class Starfield {
   update(time: number, camPos: THREE.Vector3, pixelRatio: number): void {
     this.farMat.uniforms.uTime.value = time;
     this.farMat.uniforms.uPixelRatio.value = pixelRatio;
+    this.brightMat.uniforms.uPixelRatio.value = pixelRatio;
+    this.galaxyMat.uniforms.uPixelRatio.value = pixelRatio;
     this.midMat.uniforms.uCam.value.copy(camPos);
     this.midMat.uniforms.uPixelRatio.value = pixelRatio;
   }
@@ -200,5 +338,9 @@ export class Starfield {
     this.mid.geometry.dispose();
     this.farMat.dispose();
     this.midMat.dispose();
+    this.bright.geometry.dispose();
+    this.galaxies.geometry.dispose();
+    this.brightMat.dispose();
+    this.galaxyMat.dispose();
   }
 }

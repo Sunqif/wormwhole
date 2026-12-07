@@ -50,8 +50,8 @@ npm run preview    # 本地预览 dist/
 | **B · Discovery** | 发现引力异常：背景星光开始被弯曲，HUD 标出目标 |
 | **C · Charge** | 跃迁充能：倒计时、能量粒子汇聚、机身震动 |
 | **D · Opening** | 时空撕裂：喉口张开、冲击波、透镜涟漪，飞船冲入 |
-| **E · Tunnel** | 光速穿越：数千道星光向后飞掠、汇聚于消失点，时空曲率变形，弯曲的爱因斯坦–罗森桥 |
-| **F · Arrival** | 抵达新星系：旋涡星系、双星、海洋行星，回望正在收缩的虫洞 |
+| **E · Tunnel** | 光速穿越：飞船姿态锁定、镜头刚性跟随，星光带透视厚度向后飞掠，时空曲率变形，弯曲的爱因斯坦–罗森桥 |
+| **F · Arrival** | 冲出虫洞后长时间减速：光丝逐渐缩短、融入真实星空，随后展开旋涡星系、双星、海洋行星的全景 |
 
 自由飞行时飞向虫洞（距离 < 3000）就会进入 B，然后按 `Space` 开始跃迁。
 
@@ -65,7 +65,8 @@ npm run preview    # 本地预览 dist/
 - **后期链**：LensedScenePass → 高光软压缩（含 NaN/Inf 防护）→ UnrealBloom（自适应强度）→ 电影调色（Karis 加权径向模糊、轻微色差、降饱和冷色调、暗角、胶片颗粒、宽银幕遮幅）→ ACES 色调映射 / sRGB。
 - **纯状态机** `PhaseTimeline`（无 Three.js 依赖，可单测）+ `WarpSequence` 把飞船姿态、镜头、虫洞与后期参数写成相位时间的连续函数。
 - **CameraRig**：阻尼追随、轨道、震动、FOV 动画；`carry()` 让大位移不被阻尼拖拽。
-- 连续的等离子尾流（逐帧采样、面向相机的条带）、相机空间的光速星光拉丝（长度 = 速度 × 曝光时间）+ 后期曲率变形、Instanced 小行星；
+- 连续的等离子尾流（逐帧采样、面向相机的条带，跃迁时锁定为稳定光束）、相机空间的光速星光拉丝（长度 = 速度 × 曝光时间；宽度与亮度按真实透视随距离变化，屏幕上短于数像素的光丝自动淡出）+ 后期曲率变形、Instanced 小行星；
+- 分层深空：带颗粒感星云团与暗尘带的银河、银心隆起、幂律星等分布的数万颗恒星、带衍射星芒的亮星、深空背景星系、会真实遮挡星光的暗星云、平滑旋臂盘面的旋涡星系；
 - 远景星体与星云绘制在远裁剪面，行星会正确遮挡星光；行星带临边昏暗、窄晨昏线、夜面天光补光与软环影；确定性随机数（mulberry32）保证每次宇宙一致。
 - **Web Audio 程序化音效**：环境底噪、引擎、充能、虫洞开启、隧道呼啸、抵达冲击；音量与静音。浏览器要求首次点击后才能发声。
 - **资源释放**：所有几何体、材质、渲染目标、CubeMap 都在 `dispose()` 中释放（冒烟测试验证 dispose 后 geometries / textures 归零）。
@@ -78,7 +79,7 @@ src/
   App.ts                  组装、主循环、输入与阶段事件
   core/                   Engine（渲染器/相机/循环）、Input、CameraRig
   world/                  Universe、definitions（两个宇宙）、SkyDome、Starfield、Planet、
-                          Sun、Nebula、Galaxy、Asteroids、SpaceDust
+                          Sun、Nebula、DustClouds、Galaxy、Asteroids、SpaceDust
   ship/                   ShipModel、hullTextures、Ship、EngineFlame、EngineExhaust、
                           ChargeField、FlightController
   wormhole/               Wormhole（环、喉口、粒子、冲击波）、Tunnel（隧道）、WarpStreaks（光速星光）

@@ -59,9 +59,9 @@ export class CameraRig {
   }
 
   /** Move the camera along with a moving subject so smoothing only acts on framing, not on travel. */
-  carry(delta: THREE.Vector3, k = 1): void {
+  carry(delta: THREE.Vector3, k = 1, lookK = k): void {
     this.basePos.addScaledVector(delta, k);
-    this.look.addScaledVector(delta, k);
+    this.look.addScaledVector(delta, lookK);
   }
 
   /** Standard third-person chase framing. */

@@ -42,7 +42,7 @@ export const DEFAULT_PHASE_CONFIG: Record<Phase, PhaseConfig> = {
   [Phase.Charge]: { duration: 6.5 },
   [Phase.Opening]: { duration: 4.5 },
   [Phase.Tunnel]: { duration: 9 },
-  [Phase.Arrival]: { duration: 9 },
+  [Phase.Arrival]: { duration: 11 },
 };
 
 export interface TimelineEvent {

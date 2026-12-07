@@ -141,24 +141,35 @@ export class EngineExhaust {
     this.cursor = (c + 1) % S;
 
     const drag = 1.6;
+    // At warp the wake locks into a straight beam attached to the nozzles, so it never
+    // swings with the ship's turns: steady, like a drive running flat out.
+    const rigid = Math.min(1, Math.max(0, (warp - 0.1) / 0.5));
+    const beam = 9 + warp * 5;
     for (let z = 0; z < this.nozzles; z++) {
       const r = this.radii[z];
+      const nz = nozzles[z];
       for (let k = 0; k < S; k++) {
         // k = 0 is the newest sample, pinned exactly to the nozzle
         const slot = z * S + ((c - k + S) % S);
         const a = Math.max(0, time - this.birth[slot]);
         const f = Math.min(1, a / Math.max(this.life, 1e-3));
         const e = (1 - Math.exp(-drag * a)) / drag;
-        const x = this.p0[slot * 3] + this.vel[slot * 3] * e;
-        const y = this.p0[slot * 3 + 1] + this.vel[slot * 3 + 1] * e;
-        const w = this.p0[slot * 3 + 2] + this.vel[slot * 3 + 2] * e;
+        let x = this.p0[slot * 3] + this.vel[slot * 3] * e;
+        let y = this.p0[slot * 3 + 1] + this.vel[slot * 3 + 1] * e;
+        let w = this.p0[slot * 3 + 2] + this.vel[slot * 3 + 2] * e;
+        if (rigid > 0) {
+          const l = (k / (S - 1)) * beam * (r / 0.68);
+          x += (nz.x + back.x * l - x) * rigid;
+          y += (nz.y + back.y * l - y) * rigid;
+          w += (nz.z + back.z * l - w) * rigid;
+        }
         const v = (z * S + k) * 2;
         for (let s = 0; s < 2; s++) {
           this.pos[(v + s) * 3] = x;
           this.pos[(v + s) * 3 + 1] = y;
           this.pos[(v + s) * 3 + 2] = w;
-          this.age[v + s] = f;
-          this.width[v + s] = r * (0.55 + f * 2.6);
+          this.age[v + s] = f + (k / (S - 1) - f) * rigid;
+          this.width[v + s] = r * (0.55 + this.age[v + s] * (2.6 - rigid * 1.9));
         }
       }
       // tangents from neighbouring samples
@@ -179,7 +190,7 @@ export class EngineExhaust {
     for (const name of ['position', 'aTan', 'aAge', 'aWidth']) this.geometry.getAttribute(name).needsUpdate = true;
     this.material.uniforms.uTime.value = time;
     this.material.uniforms.uIntensity.value = intensity;
-    this.material.uniforms.uPower.value = 0.15 + Math.min(1.5, throttle) * 0.4 + warp * 0.3;
+    this.material.uniforms.uPower.value = (0.15 + Math.min(1.5, throttle) * 0.4) * (1 - warp * 0.45);
   }
 
   /** Wipe the wake (used when the ship is teleported). */

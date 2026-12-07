@@ -341,6 +341,18 @@ export class App implements SequenceHost {
     this.wormhole.group.visible = !on;
     this.active.fgGroup.visible = !on;
     this.dust.mesh.visible = !on;
+    // inside the bridge the ship is lit by the glowing walls instead of the local star
+    if (on) {
+      this.sun.color.copy(this.wormhole.colorA).lerp(new THREE.Color(1, 1, 1), 0.55);
+      this.sun.intensity = 1.8;
+      this.hemi.intensity = 1.6;
+    } else if (this.active) {
+      this.sun.target.position.set(0, 0, 0);
+      this.sun.position.copy(this.active.sunDirection).multiplyScalar(1000);
+      this.sun.color.copy(this.active.sunColor);
+      this.sun.intensity = 3;
+      this.hemi.intensity = 0.6;
+    }
   }
 
   cue(name: 'countdown' | 'flashIn' | 'flashOut', value?: number): void {
@@ -519,11 +531,23 @@ export class App implements SequenceHost {
     }
 
     // Camera carries the ship's motion so damping only affects framing (stable at any speed).
-    if (dt > 0 && this.state !== 'menu' && this.sequence.phase !== Phase.Arrival) {
+    // On arrival the camera position trails a little so the ship visibly bursts ahead and the camera
+    // catches up as it decelerates; the look target always keeps up so the view never turns back.
+    if (dt > 0 && this.state !== 'menu') {
       this.tmp.copy(this.ship.group.position).sub(this.prevShipPos);
-      if (this.tmp.lengthSq() < 4e6) this.rig.carry(this.tmp, 1);
+      const arriving = this.sequence.phase === Phase.Arrival;
+      if (this.tmp.lengthSq() < 4e6) this.rig.carry(this.tmp, arriving ? 0.55 : 1, 1);
     }
     this.rig.update(dt);
+
+    if (this.sequence.fx.inTunnel) {
+      // key light from above and behind the camera so the hull reads against the tunnel
+      const sp = this.ship.group.position;
+      this.sun.target.position.copy(sp);
+      this.tmp.copy(this.engine.camera.position).sub(sp).normalize();
+      this.tmp2.set(0, 1, 0).applyQuaternion(this.ship.group.quaternion);
+      this.sun.position.copy(sp).addScaledVector(this.tmp, 100).addScaledVector(this.tmp2, 70);
+    }
 
     // Ship visuals
     this.ship.update(dt, time, this.engine.pixelRatio);
@@ -623,11 +647,15 @@ export class App implements SequenceHost {
     this.warpFactor += (target - this.warpFactor) * damp(10, dt);
     const wf = this.warpFactor;
     const k = Math.min(1.4, this.settings.fxIntensity);
-    const vis = smoothstep(0.05, 0.9, wf) * k;
-    const speed = 150 + wf * wf * 9500;
-    const twist = this.sequence.phase === Phase.Tunnel ? 0.5 + 0.25 * Math.sin(time * 0.35) : 0.1 * wf;
+    // streaks stay visible down to low warp, where they shorten into slowly drifting stars
+    const vis = smoothstep(0.03, 0.6, wf) * k;
+    const speed = 120 + Math.pow(wf, 1.6) * 7200;
+    const inTunnel = this.sequence.phase === Phase.Tunnel;
+    const twist = inTunnel ? 0.35 + 0.15 * Math.sin(time * 0.3) : 0.08 * wf;
+    // at full warp thin the field out so it reads as deep space, not a wall of light
+    const density = lerp(1, 0.75, smoothstep(0.6, 1, wf));
     this.engine.renderer.getDrawingBufferSize(this.bufSize);
-    this.warpStreaks.update(dt, vis, speed, 0.045, twist, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
+    this.warpStreaks.update(dt, vis * lerp(1, 0.8, smoothstep(0.6, 1, wf)), speed, 0.04, twist, density, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
   }
 
   private updateWormholeFx(dt: number, time: number): void {
@@ -640,6 +668,12 @@ export class App implements SequenceHost {
     L.radius = w.radius;
     const reveal = w.reveal;
     L.strength = lerp(0.9, fx.lensStrength, reveal) * (0.75 + 0.25 * k);
+    if (this.sequence.phase === Phase.Arrival) {
+      // just out of the throat the camera is still inside the lens: a point-mass lens is
+      // meaningless there (it folds the sky into dark lobes), so it grows back in with distance
+      const D = this.engine.camera.position.distanceTo(w.group.position);
+      L.strength *= smoothstep(1.3, 3.6, D / Math.max(1, w.radius));
+    }
     L.swirl = (this.sequence.active ? fx.lensSwirl : 0.15 * reveal) * k;
     L.tear = fx.tear * Math.min(1.3, k);
     L.throat = clamp(reveal * (0.55 + 0.45 * w.openness), 0, 1);
@@ -800,9 +834,14 @@ export class App implements SequenceHost {
       advance: (seconds: number, step = 1 / 30) => {
         const n = Math.ceil(seconds / step);
         for (let i = 0; i < n; i++) {
+          // step ship, carry and camera exactly as a real frame does
+          this.prevShipPos.copy(this.ship.group.position);
           if (this.sequence.active) this.sequence.update(step);
-          // step the damped camera too, so a jump does not leave it lagging far behind
+          this.tmp.copy(this.ship.group.position).sub(this.prevShipPos);
+          const arriving = this.sequence.phase === Phase.Arrival;
+          if (this.tmp.lengthSq() < 4e6) this.rig.carry(this.tmp, arriving ? 0.55 : 1, 1);
           this.rig.update(step);
+          this.updateWarpStreaks(step, 0);
         }
         return this.sequence.phase;
       },

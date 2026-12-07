@@ -44,6 +44,7 @@ const DORMANT_RADIUS = 150;
 
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
@@ -378,7 +379,7 @@ export class WarpSequence {
         this.speedNow = s.velocity.length();
         s.charge = 1 - tau * 0.6;
         s.warp = tau;
-        s.throttle = t < hold ? 0.6 : 1.5;
+        s.throttle = t < hold ? 0.6 : 1.2;
         // camera: front 3/4 swings to a tight, low chase as the ship launches
         rig.chase(s, { back: 15, height: 3.2, lookAhead: 60, speedPull: 0.4 });
         const swing = smoothstep(0.2, 1.4, t);
@@ -387,7 +388,7 @@ export class WarpSequence {
         rig.posLambda = lerp(3, 14, swing);
         rig.desiredFov = lerp(56, 104, Math.pow(tau, 1.5));
         rig.fovLambda = 5;
-        rig.shake = 0.2 + tear * 0.3 + tau * 0.3;
+        rig.shake = (0.12 + tear * 0.22) * (1 - smoothstep(0.15, 0.7, tau)) + 0.04;
         fx.radialBlur = Math.pow(tau, 2) * 0.3;
         fx.aberration = 0.0005 + tau * 0.0012;
         fx.lensSwirl = 0.75 + tau * 1.5;
@@ -397,7 +398,8 @@ export class WarpSequence {
         break;
       }
       case Phase.Tunnel: {
-        // E — inside the bridge: hurtle along the curved tube, barrel rolling.
+        // E — inside the bridge. The ship holds a rock-steady attitude along the tube and the
+        // camera is locked rigidly to it: the ship stays still in frame while space rushes past.
         const dur = this.timeline.duration;
         const u = lerp(this.tunnelU0, 0.985, t / dur);
         const L = this.tunnel.curve.getLength();
@@ -405,27 +407,25 @@ export class WarpSequence {
         const tangent = _v.clone();
         this.prevPos.copy(s.group.position);
         s.group.position.copy(_v2);
-        const roll = Math.sin(t * 0.55) * 1.2 + t * 0.25;
-        const upv = new THREE.Vector3(Math.sin(roll), Math.cos(roll), 0);
-        lookQuat(s.group.position, _v2.clone().add(tangent), upv.applyQuaternion(this.tunnel.group.quaternion), _q);
-        s.group.quaternion.slerp(_q, damp(6, dt));
+        // parallel-transport the current up vector: no roll, no wobble
+        const upv = _v2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
+        lookQuat(s.group.position, _v3.copy(s.group.position).add(tangent), upv, _q);
+        s.group.quaternion.slerp(_q, damp(5, dt));
         s.getForward(s.forward);
         this.speedNow = (L * (0.985 - this.tunnelU0)) / dur;
         s.velocity.copy(tangent).multiplyScalar(this.speedNow);
         s.warp = 1;
-        s.throttle = 1.5;
-        s.bank = Math.sin(t * 1.3) * 0.25;
-        // camera rides the curve slightly behind the ship
-        this.tunnel.sample(Math.max(0, u - 26 / L), _v2, _v);
-        const camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(s.group.quaternion);
-        rig.desiredPos.copy(_v2).addScaledVector(camUp, 4.5 + Math.sin(t * 0.8) * 1.5);
-        this.tunnel.sample(Math.min(1, u + 60 / L), _v2, _v);
-        rig.desiredLook.copy(_v2);
+        s.throttle = 1.0;
+        s.bank *= 1 - damp(3, dt);
+        s.pitchLean = 0;
+        const camUp = _v2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
+        rig.desiredPos.copy(s.group.position).addScaledVector(s.forward, -25 * rig.distance).addScaledVector(camUp, 6.2 * Math.sqrt(rig.distance));
+        rig.desiredLook.copy(s.group.position).addScaledVector(s.forward, 80).addScaledVector(camUp, 1.0);
         rig.desiredUp.copy(camUp);
-        rig.posLambda = 18;
-        rig.lookLambda = 18;
-        rig.desiredFov = 104 + Math.sin(t * 2.1) * 4;
-        rig.shake = 0.22 + 0.1 * Math.sin(t * 7);
+        rig.posLambda = 24;
+        rig.desiredFov = 90;
+        // only a fine, high-frequency drive vibration
+        rig.shake = 0.035;
         const inFlash = 1 - smoothstep(0, 0.7, t);
         const outFlash = smoothstep(dur - 0.5, dur, t);
         if (t > dur - 0.5 && !this.flashOutCued) {
@@ -433,26 +433,28 @@ export class WarpSequence {
           this.host.cue('flashOut');
         }
         fx.flash = Math.max(inFlash, outFlash);
-        fx.radialBlur = 0.22 + 0.05 * Math.sin(t * 3.3);
-        fx.aberration = 0.0012;
-        fx.warpTint = 0.12;
+        fx.radialBlur = 0.16;
+        fx.aberration = 0.001;
+        fx.warpTint = 0.1;
         fx.tunnelExit = smoothstep(dur - 2.5, dur - 0.3, t);
-        fx.tunnelStretch = 1.6 + Math.sin(t * 2.0) * 0.4;
-        fx.tunnelIntensity = 0.6 + smoothstep(0, 1.2, t) * 0.35;
+        fx.tunnelStretch = 1.8;
+        fx.tunnelIntensity = 0.45 + smoothstep(0, 1.2, t) * 0.25;
         fx.letterbox = 1;
         break;
       }
       case Phase.Arrival: {
         // F — burst out into a new universe; decelerate; cinematic reveal of the vista.
         const dur = this.timeline.duration;
-        this.speedNow = (80 + 1450 * Math.exp(-t * 1.25)) * Math.max(0.6, this.shipSpeed);
+        // long, graceful deceleration out of light speed: the streaks slowly settle into stars
+        this.speedNow = (80 + 1450 * Math.exp(-t * 0.62)) * Math.max(0.6, this.shipSpeed);
         lookQuat(s.group.position, _v2.copy(s.group.position).add(this.exitDir), _up, _q);
         s.group.quaternion.slerp(_q, damp(2, dt));
         s.getForward(s.forward);
         s.velocity.copy(s.forward).multiplyScalar(this.speedNow);
         s.group.position.addScaledVector(s.velocity, dt);
-        s.bank *= 1 - damp(1.5, dt);
-        s.warp = Math.exp(-t * 1.6);
+        s.bank *= 1 - damp(3, dt);
+        s.pitchLean = 0;
+        s.warp = Math.exp(-t * 0.62) * (1 - smoothstep(5.5, 8, t));
         s.throttle = 0.4 + s.warp;
         // exit wormhole collapses to a stable, dormant throat behind us
         const c = easeInOutCubic(clamp((t - 0.6) / 4.5, 0, 1));
@@ -461,17 +463,17 @@ export class WarpSequence {
         w.tear = Math.max(0, 0.6 - t * 0.4);
         w.shock = -1;
         fx.tear = w.tear;
-        fx.flash = Math.max(0, 1 - t / 0.9);
+        fx.flash = Math.max(0, 1 - t / 0.7);
         fx.lensShock = t < 2.4 ? t / 2.4 : -1;
         fx.lensSwirl = lerp(1.2, 0.15, c);
-        fx.radialBlur = 0.5 * Math.exp(-t * 1.4);
-        fx.aberration = 0.0005 + 0.001 * Math.exp(-t * 1.2);
-        fx.warpTint = 0.12 * Math.exp(-t * 1.5);
+        fx.radialBlur = 0.3 * Math.exp(-t * 0.9);
+        fx.aberration = 0.0005 + 0.0008 * Math.exp(-t * 0.9);
+        fx.warpTint = 0.1 * Math.exp(-t * 0.9);
         // camera: chase, then a sweeping reveal shot, then back to chase
         rig.chase(s, { back: 17, height: 4 });
         const chasePos = rig.desiredPos.clone();
         const chaseLook = rig.desiredLook.clone();
-        const k = smoothstep(2.2, 4.2, t) * (1 - smoothstep(dur - 2.2, dur - 0.2, t));
+        const k = smoothstep(3.6, 6.2, t) * (1 - smoothstep(dur - 2.2, dur - 0.2, t));
         const right = _v2.crossVectors(this.exitDir, _up).normalize();
         const revealPos = new THREE.Vector3()
           .copy(s.group.position)
@@ -482,14 +484,14 @@ export class WarpSequence {
         rig.desiredPos.copy(chasePos).lerp(revealPos, k);
         rig.desiredLook.copy(chaseLook).lerp(revealLook, k);
         rig.desiredUp.lerp(_up, k);
-        rig.desiredFov = lerp(lerp(100, 62, smoothstep(0, 2.2, t)), 55, k);
-        rig.posLambda = lerp(10, 2.2, smoothstep(0, 2.5, t));
-        rig.shake = 0.5 * Math.exp(-t * 1.4);
+        rig.desiredFov = lerp(lerp(98, 62, easeInOutCubic(clamp(t / 4.2, 0, 1))), 55, k);
+        rig.posLambda = lerp(16, 2.2, smoothstep(1.5, 4.5, t));
+        rig.shake = 0.22 * Math.exp(-t * 1.8);
         fx.letterbox = 1 - smoothstep(dur - 1.5, dur, t);
         break;
       }
     }
-    rig.lookLambda = phase === Phase.Tunnel ? 18 : 8;
+    rig.lookLambda = phase === Phase.Tunnel ? 24 : 8;
     if (phase !== Phase.Opening) rig.fovLambda = 3;
   }
 

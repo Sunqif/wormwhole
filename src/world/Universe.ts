@@ -4,6 +4,7 @@ import { Starfield } from './Starfield';
 import { Planet, type PlanetOptions } from './Planet';
 import { Sun } from './Sun';
 import { Nebula } from './Nebula';
+import { DustClouds } from './DustClouds';
 import { Galaxy } from './Galaxy';
 import { AsteroidField } from './Asteroids';
 
@@ -22,6 +23,7 @@ export interface UniverseDefinition {
     nebulaB: THREE.Color;
     band: THREE.Color;
     bandNormal: THREE.Vector3;
+    core?: THREE.Vector3;
   };
   stars: { count: number; colorBias: number; brightness: number };
   nebula: { count: number; colors: THREE.Color[]; focus?: THREE.Vector3 };
@@ -57,6 +59,7 @@ export class Universe {
   private readonly sky: SkyDome;
   private readonly stars: Starfield;
   private readonly nebula: Nebula;
+  private readonly dustClouds: DustClouds;
   private readonly planets: Planet[] = [];
   private readonly suns: Sun[] = [];
   private readonly galaxy?: Galaxy;
@@ -78,7 +81,7 @@ export class Universe {
       colorBias: def.stars.colorBias,
       brightness: def.stars.brightness,
     });
-    this.skyGroup.add(this.sky.mesh, this.stars.far);
+    this.skyGroup.add(this.sky.mesh, this.stars.far, this.stars.galaxies, this.stars.bright);
     this.bgScene.add(this.skyGroup, this.stars.mid);
 
     this.nebula = new Nebula({
@@ -93,6 +96,18 @@ export class Universe {
       focusSpread: 0.45,
     });
     this.bgScene.add(this.nebula.group);
+
+    this.dustClouds = new DustClouds({
+      count: 16,
+      seed: def.seed + 23,
+      bandNormal: def.sky.bandNormal,
+      minDist: 5200,
+      maxDist: 8200,
+      minSize: 1100,
+      maxSize: 2600,
+      rim: def.sky.band,
+    });
+    this.bgScene.add(this.dustClouds.group);
 
     for (const s of def.suns) {
       const sun = new Sun(s.position, s.radius, s.color, s.intensity);
@@ -179,6 +194,7 @@ export class Universe {
     this.sky.dispose();
     this.stars.dispose();
     this.nebula.dispose();
+    this.dustClouds.dispose();
     for (const p of this.planets) p.dispose();
     for (const s of this.suns) s.dispose();
     this.galaxy?.dispose();

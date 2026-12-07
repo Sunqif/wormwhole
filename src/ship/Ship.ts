@@ -88,7 +88,7 @@ export class Ship {
     this.light.color.copy(c).lerp(new THREE.Color(1, 1, 1), 0.3);
     this.baseStrip.copy(c).multiplyScalar(0.7);
     for (const t of this.parts.turbines) t.uniforms.uColor.value.copy(c).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(1.4);
-    this.baseNozzle.copy(c).lerp(new THREE.Color(1, 1, 1), 0.4).multiplyScalar(2.6);
+    this.baseNozzle.copy(c).lerp(new THREE.Color(1, 1, 1), 0.3).multiplyScalar(1.5);
   }
 
   setTrailIntensity(v: number): void {
@@ -99,10 +99,12 @@ export class Ship {
     // Smooth visual banking
     this.visualBank += (this.bank - this.visualBank) * damp(4, dt);
     this.visualPitch += (this.pitchLean - this.visualPitch) * damp(4, dt);
-    const wobble = Math.sin(time * 0.9) * 0.015 + Math.sin(time * 2.3) * 0.006;
+    // gentle idle float, frozen at warp so the ship holds a dead-steady line
+    const calm = 1 - Math.min(1, this.warp * 1.5);
+    const wobble = (Math.sin(time * 0.9) * 0.015 + Math.sin(time * 2.3) * 0.006) * calm;
     this.body.rotation.set(this.visualPitch + wobble * 0.5, 0, this.visualBank + wobble);
-    // Engine rumble when charging / warping
-    const rumble = (this.charge * 0.04 + this.warp * 0.03) * (Math.random() - 0.5);
+    // Engine rumble while charging only
+    const rumble = this.charge * calm * 0.04 * (Math.random() - 0.5);
     this.body.position.set(rumble, rumble * 0.6, 0);
 
     this.group.updateMatrixWorld(true);
@@ -118,7 +120,7 @@ export class Ship {
     // Emissive pulses
     const pulse = 1 + this.charge * (0.8 + 0.6 * Math.sin(time * 18)) + this.warp * 0.8;
     this.parts.stripMaterial.color.copy(this.baseStrip).multiplyScalar(pulse);
-    this.parts.nozzleGlowMaterial.color.copy(this.baseNozzle).multiplyScalar(0.4 + thr * 0.8 + this.charge * 1.2 + this.warp);
+    this.parts.nozzleGlowMaterial.color.copy(this.baseNozzle).multiplyScalar(0.4 + thr * 0.7 + this.charge * 1.2 + this.warp * 0.5);
     this.light.intensity = 25 + thr * 60 + this.charge * 160 + this.warp * 120;
     for (const t of this.parts.turbines) {
       t.uniforms.uTime.value = time;
