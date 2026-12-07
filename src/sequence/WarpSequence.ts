@@ -26,6 +26,18 @@ export interface FxState {
   beta: number;
   /** 0..1 radial smear of the background along the compression flow. */
   smear: number;
+  /** 0..1 continuous outward streaming of the compressed sky. */
+  flow: number;
+  /** Vortex twist of streaming space (radians per flow cycle). */
+  twist: number;
+  /** 0..1 spacetime ripples running outward from the vanishing point. */
+  ripple: number;
+  /** 0..1 rainbow dispersion of the streaming light. */
+  spectral: number;
+  /** 0..1 drive surge pulse: space lunges forward. */
+  surge: number;
+  /** 0..1 warp bubble: the curved, reflective shell of bent space the ship pushes ahead. */
+  bubble: number;
   countdown: number | null;
 }
 
@@ -37,7 +49,10 @@ export interface SequenceHost {
   enterNextUniverse(): { wormholePos: THREE.Vector3; exitDir: THREE.Vector3; vistaDir: THREE.Vector3 };
   onPhaseEnter(phase: Phase): void;
   onSequenceFinished(): void;
-  /** Transit on/off: hide the wormhole, lens off (aberration only); `captureAt` re-probes the sky there. */
+  /**
+   * Transit on/off: hide the wormhole and solid bodies, lens off (aberration only); `captureAt`
+   * re-probes the sky there (on: deep sky only, off: with planets and suns again).
+   */
   setTransitMode(on: boolean, captureAt?: THREE.Vector3): void;
   cue(name: 'countdown' | 'flashIn' | 'flashOut', value?: number): void;
 }
@@ -120,6 +135,12 @@ export class WarpSequence {
       inTransit: false,
       beta: 0,
       smear: 0,
+      flow: 0,
+      twist: 0,
+      ripple: 0,
+      spectral: 0,
+      surge: 0,
+      bubble: 0,
       countdown: null,
     };
   }
@@ -211,8 +232,9 @@ export class WarpSequence {
         break;
       }
       case Phase.Arrival: {
-        // Seamless hand-over: same position, heading, speed and camera as the end of the transit.
-        this.host.setTransitMode(false);
+        // Hand-over: same position, heading, speed and camera as the end of the transit. Dropping
+        // out of light speed flashes white; under it the planets and suns come back.
+        this.host.setTransitMode(false, _v.copy(this.transitEnd).addScaledVector(this.exitDir, 700));
         this.fx.inTransit = false;
         this.ship.group.position.copy(this.transitEnd);
         lookQuat(this.transitEnd, _v2.copy(this.transitEnd).add(this.exitDir), _up, _q);
@@ -275,6 +297,12 @@ export class WarpSequence {
     fx.countdown = null;
     fx.beta = 0;
     fx.smear = 0;
+    fx.flow = 0;
+    fx.twist = 0;
+    fx.ripple = 0;
+    fx.spectral = 0;
+    fx.surge = 0;
+    fx.bubble = 0;
     s.charge = 0;
     s.warp = 0;
     rig.shake = 0;
@@ -437,22 +465,37 @@ export class WarpSequence {
         s.bank *= 1 - damp(3, dt);
         s.pitchLean = 0;
         this.transitCamera();
-        // only a fine, high-frequency drive vibration
-        rig.shake = 0.03;
+        // Drive surges: every few seconds space lunges forward: the flow and compression jump,
+        // the view widens and the hull shudders, then the drive settles back into its stride.
+        const live = smoothstep(1.4, 1.8, t) * (1 - smoothstep(dur - 1.4, dur - 0.9, t));
+        const surge = Math.pow(Math.max(0, Math.sin((t - 1.4) * 2.25)), 5) * live;
+        fx.surge = surge;
+        rig.desiredFov = 98 + 9 * surge;
+        rig.fovLambda = 7;
+        rig.shake = 0.03 + 0.14 * surge;
         if (t > dur - 0.5 && !this.flashOutCued) {
           this.flashOutCued = true;
           this.host.cue('flashOut');
         }
-        // the white crossing frame from the throat fades out as we find ourselves in open space
-        fx.flash = 1 - smoothstep(0, 0.9, t);
-        fx.radialBlur = 0.2;
-        fx.aberration = 0.001;
+        // the white crossing frame from the throat fades out as space opens up around us; at
+        // the end a second flash drops the ship out of light speed
+        fx.flash = Math.max(1 - smoothstep(0, 0.9, t), smoothstep(dur - 0.45, dur, t) * 0.9);
+        fx.radialBlur = 0.2 + 0.12 * surge;
+        fx.aberration = 0.001 + 0.0012 * surge;
         fx.warpTint = 0.06;
-        fx.transitIntensity = 0.6 + smoothstep(0, 1.2, t) * 0.35;
-        // space keeps squeezing in over the whole transit, the nebulae pulled into streaks
+        fx.transitIntensity = 0.6 + smoothstep(0, 1.2, t) * 0.35 + surge * 0.1;
+        // Space is compressed ahead and streams past: the whole sky flows outward from the
+        // light ahead, twisting slightly, with ripples of warped space running through it and
+        // the starlight split into spectral streaks.
         const squeeze = smoothstep(0, dur, t);
-        fx.beta = 0.32 + 0.12 * squeeze + 0.015 * Math.sin(t * 1.7);
-        fx.smear = 0.45 + 0.2 * squeeze;
+        const on = smoothstep(0, 1.1, t);
+        fx.beta = 0.4 + 0.08 * squeeze + 0.05 * surge;
+        fx.smear = 0.55 + 0.1 * squeeze + 0.3 * surge;
+        fx.flow = on * (0.9 + 0.35 * surge);
+        fx.twist = 0.55 * on;
+        fx.ripple = on * (0.5 + 0.35 * surge);
+        fx.spectral = 0.7 * on;
+        fx.bubble = smoothstep(0.3, 1.3, t) * (1 + 0.35 * surge);
         fx.letterbox = 1;
         break;
       }
@@ -471,8 +514,16 @@ export class WarpSequence {
         s.warp = Math.exp(-t * 0.62) * (1 - smoothstep(5.5, 8, t));
         s.throttle = 0.4 + s.warp;
         // space springs back open as the ship slows
-        fx.beta = 0.44 * Math.pow(s.warp, 1.1);
+        fx.beta = 0.48 * Math.pow(s.warp, 1.1);
         fx.smear = 0.65 * s.warp;
+        // the streaming, twist and ripples of the transit die away as space settles
+        // (gone before the planets sharpen up, or they would show the flow's cross-fade)
+        const streaming = smoothstep(0.4, 0.95, s.warp);
+        fx.flow = 0.9 * streaming;
+        fx.twist = 0.55 * streaming;
+        fx.ripple = 0.5 * streaming;
+        fx.bubble = streaming;
+        fx.spectral = 0.7 * s.warp;
         // exit wormhole collapses to a stable, dormant throat behind us
         const c = easeInOutCubic(clamp((t - 0.6) / 4.5, 0, 1));
         w.radius = lerp(OPEN_RADIUS, DORMANT_RADIUS, c);
@@ -480,7 +531,7 @@ export class WarpSequence {
         w.tear = Math.max(0, 0.6 - t * 0.4);
         w.shock = -1;
         fx.tear = w.tear;
-        fx.flash = 0;
+        fx.flash = 0.9 * (1 - smoothstep(0, 0.7, t));
         fx.lensShock = t < 2.4 ? t / 2.4 : -1;
         fx.lensSwirl = lerp(1.2, 0.15, c);
         fx.radialBlur = 0.2 * Math.exp(-t * 0.7);
@@ -510,7 +561,7 @@ export class WarpSequence {
       }
     }
     rig.lookLambda = phase === Phase.Tunnel ? 16 : 8;
-    if (phase !== Phase.Opening) rig.fovLambda = 3;
+    if (phase !== Phase.Opening && phase !== Phase.Tunnel) rig.fovLambda = 3;
   }
 
   /** Chase framing shared by the transit and the start of the arrival, so the hand-over has no cut. */

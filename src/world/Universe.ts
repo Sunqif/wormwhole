@@ -170,6 +170,18 @@ export class Universe {
     this.envMap = pmrem.fromCubemap(this.cubeTarget.texture).texture;
   }
 
+  /**
+   * Light-speed transit view: solid bodies (planets, suns, the galaxy, asteroids) are hidden, so
+   * only the deep sky (stars, nebulae, the band) is compressed and streams past, never a
+   * flat, squashed planet disc.
+   */
+  setTransitView(on: boolean): void {
+    for (const p of this.planets) p.group.visible = !on;
+    for (const s of this.suns) s.group.visible = !on;
+    if (this.galaxy) this.galaxy.group.visible = !on;
+    this.fgGroup.visible = !on;
+  }
+
   setNebulaDensity(d: number): void {
     this.nebulaDensity = d;
     this.sky.setDensity(d);

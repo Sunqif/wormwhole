@@ -72,6 +72,12 @@ export class App implements SequenceHost {
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
   private readonly prevShipPos = new THREE.Vector3();
+  /** Phase of the streaming sky (cycles). */
+  private flowTime = 0;
+  /** Light from the streaming space sweeping over the hull, nose to tail, during the transit. */
+  private readonly sweepLights: THREE.PointLight[] = [];
+  /** The concentrated light ahead at light speed, catching the nose and upper hull. */
+  private readonly beamLight = new THREE.DirectionalLight(0xcfe0ff, 0);
 
   async init(container: HTMLElement): Promise<void> {
     this.startScreen = new StartScreen(document.body);
@@ -105,6 +111,12 @@ export class App implements SequenceHost {
       this.warpStreaks = new WarpStreaks();
 
       this.fg.add(this.hemi, this.sun, this.sun.target, this.ship.group, this.ship.exhaust.mesh, this.wormhole.group, this.dust.mesh, this.warpStreaks.mesh);
+      this.fg.add(this.beamLight, this.beamLight.target);
+      for (let i = 0; i < 3; i++) {
+        const l = new THREE.PointLight(0xffffff, 0, 0, 2);
+        this.sweepLights.push(l);
+        this.fg.add(l);
+      }
 
       await step(0.7, 'CALIBRATING LENS');
       this.post = new PostFX(this.engine.renderer, this.origin.bgScene, this.fg, this.engine.camera);
@@ -342,9 +354,12 @@ export class App implements SequenceHost {
     // no wormhole in open space during the transit: lens off, only the relativistic aberration
     this.wormhole.group.visible = !on;
     this.dust.mesh.visible = !on;
-    if (on && captureAt) {
+    // at light speed only the deep sky streams past: no planets squashed into flat discs
+    this.origin.setTransitView(on);
+    this.destination.setTransitView(on);
+    if (captureAt) {
       // re-probe the sky from the transit path, so aberration can pull in light from beyond the
-      // frame (from the cube map) without visible seams; hidden by the white crossing frame
+      // frame (from the cube map) without visible seams; hidden by the white flashes
       this.active.capture(this.engine.renderer, this.pmrem, captureAt);
       this.fg.environment = this.active.envMap;
     }
@@ -537,6 +552,7 @@ export class App implements SequenceHost {
 
     // Ship visuals
     this.ship.update(dt, time, this.engine.pixelRatio);
+    this.updateSweepLights();
 
     // Wormhole + lens
     this.updateWormholeFx(dt, time);
@@ -621,6 +637,42 @@ export class App implements SequenceHost {
     this.hud.showPrompt(this.discovered && this.state === 'playing');
   }
 
+  /**
+   * At light speed the space ahead is a source of light: bright streaks of it slide over the
+   * hull from nose to tail, so the ship catches moving reflections and glints of the flow.
+   */
+  private updateSweepLights(): void {
+    const fx = this.sequence.fx;
+    const s = this.ship;
+    const on = this.sequence.active ? smoothstep(0.2, 0.8, s.warp) * (fx.inTransit ? 1 : 0.6) * Math.min(1.3, this.settings.fxIntensity) : 0;
+    const fwd = s.forward;
+    const up = this.tmp2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
+    const side = this.tmp.crossVectors(fwd, up).normalize();
+    this.beamLight.position.copy(s.group.position).addScaledVector(fwd, 100).addScaledVector(up, 45);
+    this.beamLight.target.position.copy(s.group.position);
+    this.beamLight.intensity = on * (2.2 + fx.surge * 1.6);
+    const tints = [0x9fc4ff, 0xffffff, 0xffc89a];
+    for (let i = 0; i < this.sweepLights.length; i++) {
+      const l = this.sweepLights[i];
+      // (always in the scene, only dimmed: a changing light count would recompile every shader)
+      if (on <= 0.001) {
+        l.intensity = 0;
+        continue;
+      }
+      // each light rides the flow: from ahead of the nose, over the hull, away past the tail
+      const ph = (this.flowTime * 0.8 + i / this.sweepLights.length) % 1;
+      const a = i * 2.1 + Math.floor(this.flowTime * 0.8 + i / this.sweepLights.length) * 2.4;
+      l.position
+        .copy(s.group.position)
+        .addScaledVector(fwd, 34 - ph * 68)
+        .addScaledVector(side, Math.cos(a) * 5)
+        .addScaledVector(up, 2.5 + Math.abs(Math.sin(a)) * 3);
+      const bell = Math.pow(Math.sin(Math.PI * ph), 2);
+      l.color.setHex(tints[i]);
+      l.intensity = on * bell * (700 + fx.surge * 900);
+    }
+  }
+
   /** Light-speed star streaks: driven by the ship's warp factor (and, faintly, by high cruise speed). */
   private updateWarpStreaks(dt: number): void {
     const seqWarp = this.sequence.active ? this.ship.warp : 0;
@@ -630,13 +682,19 @@ export class App implements SequenceHost {
     const wf = this.warpFactor;
     const k = Math.min(1.4, this.settings.fxIntensity);
     // streaks stay visible down to low warp, where they shorten into slowly drifting stars
+    const fx = this.sequence.fx;
     const vis = smoothstep(0.03, 0.6, wf) * k;
-    const speed = 120 + Math.pow(wf, 1.6) * 7200;
-    const twist = 0.08 * wf;
-    // at full warp thin the field out so it reads as deep space, not a wall of light
-    const density = lerp(1, 0.75, smoothstep(0.6, 1, wf));
+    // drive surges kick the streaks forward with the streaming sky
+    const speed = (120 + Math.pow(wf, 1.6) * 7200) * (1 + fx.surge * 0.8);
+    // the streaks spiral with the vortex of streaming space
+    const twist = 0.08 * wf + fx.twist * 0.5;
+    // at full warp thin the field out: the streaming sky itself carries the motion, the streaks
+    // are only the nearest stars whipping past, not a wall of white dashes
+    const density = lerp(1, fx.inTransit ? 0.45 : 0.75, smoothstep(0.6, 1, wf));
     this.engine.renderer.getDrawingBufferSize(this.bufSize);
-    this.warpStreaks.update(dt, vis * lerp(1, 0.8, smoothstep(0.6, 1, wf)), speed, 0.04, twist, density, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
+    this.warpStreaks.update(dt, vis * lerp(1, 0.8, smoothstep(0.6, 1, wf)) * (1 + fx.surge * 0.4), speed, 0.04 + fx.surge * 0.02, twist, density, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
+    // the sky streams faster the harder the drive pushes
+    this.flowTime += dt * (0.5 + fx.surge * 0.9) * (0.4 + 0.6 * smoothstep(0.1, 1, wf));
   }
 
   private updateWormholeFx(dt: number, time: number): void {
@@ -675,7 +733,7 @@ export class App implements SequenceHost {
     const k = this.settings.fxIntensity;
     u.uTime.value = time;
     const phase = this.sequence.phase;
-    const heavy = phase === Phase.Opening || phase === Phase.Tunnel ? 0.45 : phase === Phase.Arrival ? 0.25 : 0;
+    const heavy = phase === Phase.Opening ? 0.45 : phase === Phase.Tunnel ? 0.3 : phase === Phase.Arrival ? 0.25 : 0;
     const bloomTarget = 0.42 * k * (1 - heavy);
     this.post.bloom.strength += (bloomTarget - this.post.bloom.strength) * 0.08;
     u.uAberration.value = fx.aberration * k;
@@ -696,6 +754,17 @@ export class App implements SequenceHost {
       L.smear = 0;
     }
     L.velDir.copy(this.ship.forward);
+    const kf = Math.min(1.3, k);
+    L.flow = fx.flow * kf;
+    L.flowTime = this.flowTime;
+    L.twist = fx.twist * kf;
+    L.ripple = fx.ripple * kf;
+    L.spectral = fx.spectral * kf;
+    // the warp bubble sits around the nose: its front cap curves out ahead of the ship
+    L.bubble = fx.bubble * kf;
+    // (a big sphere: its cap spans most of the frame, so it reads as a curved pane, not a ring)
+    L.bubbleRadius = 34;
+    L.bubblePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, 12 - L.bubbleRadius);
     // a gentle lens-like swell around the vanishing point on top of it
     u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.18 * Math.min(1.3, k);
     u.uTintColor.value.copy(this.wormhole.colorA);

@@ -26,6 +26,22 @@ export interface LensParams {
   smear: number;
   /** World-space direction of travel for the aberration. */
   velDir: THREE.Vector3;
+  /** 0..1 continuous outward flow of the compressed sky (space streaming past). */
+  flow: number;
+  /** Phase of the flow (cycles; advances with time and speed). */
+  flowTime: number;
+  /** Vortex: rotation of space (radians per flow cycle) as it streams outward. */
+  twist: number;
+  /** 0..1 strength of the spacetime ripples travelling outward from the vanishing point. */
+  ripple: number;
+  /** 0..1 spectral (rainbow) dispersion along the smear. */
+  spectral: number;
+  /** 0..1 warp bubble: a curved, reflective shell of bent space ahead of the ship. */
+  bubble: number;
+  /** Centre of the warp bubble's sphere (world). */
+  bubblePos: THREE.Vector3;
+  /** Radius of the warp bubble's sphere. */
+  bubbleRadius: number;
 }
 
 const LENS_FRAG = /* glsl */ `
@@ -38,7 +54,8 @@ const LENS_FRAG = /* glsl */ `
   uniform mat4 uProj;
   uniform vec3 uCamPos;
   uniform vec3 uWorm;
-  uniform float uRadius, uStrength, uSwirl, uTear, uThroat, uShock, uDispersion, uTime, uEnabled, uBeta, uSmear;
+  uniform float uRadius, uStrength, uSwirl, uTear, uThroat, uShock, uDispersion, uTime, uEnabled, uBeta, uSmear, uFlow, uFlowTime, uTwist, uRipple, uSpectral, uBubble, uBubbleR;
+  uniform vec3 uBubblePos;
   uniform vec3 uVelDir;
   uniform vec3 uColorA, uColorB;
   varying vec2 vUv;
@@ -72,19 +89,100 @@ const LENS_FRAG = /* glsl */ `
     return normalize(uVelDir * cr + perp * sqrt(max(0.0, 1.0 - cr * cr)));
   }
 
-  // Background seen through the aberration, smeared along the flow: integrating over a range of
-  // speeds stretches every nebula and star radially, away from the direction of travel.
-  vec3 fetchWarped(vec3 d) {
-    if (uSmear < 0.001) return fetchBg(aberrateDir(d, uBeta));
+  // Visible-light spectrum along the smear: the head of a streak is blue-white, its tail runs to red.
+  vec3 spectrum(float f) {
+    return vec3(smoothstep(0.15, 0.85, f) * 0.9 + 0.1, 1.0 - abs(f - 0.5) * 1.3, 1.0 - smoothstep(0.15, 0.85, f) * 0.9);
+  }
+
+  // The sky in flight: compressed by the aberration, flowing, twisting and rippling.
+  //
+  // The aberration in half-angle form: tan(thetaRest/2) = tan(thetaObs/2) / k, k = sqrt((1-b)/(1+b)).
+  // A sky that only sits compressed looks frozen. Moving through it, every star actually slides
+  // outward from the vanishing point, accelerating as it passes; we get that continuous motion
+  // with two layers whose k grows geometrically over each flow cycle (a seamless zoom through
+  // space), cross-faded so the wrap never shows. Each layer also turns a little as it streams
+  // out (a vortex), and is motion-blurred along its own flow with a spectral spread, so stars
+  // stretch into rainbow-fringed streaks that come out of the light ahead.
+  vec3 fetchFlow(vec3 d) {
+    float co = dot(d, uVelDir);
+    vec3 perp = d - uVelDir * co;
+    float pl = length(perp);
+    vec3 pn = pl > 1e-5 ? perp / pl : vec3(0.0);
+    float t = pl / max(1.0 + co, 1e-4);
+    // spacetime ripples: rings of refraction running outward with the flow
+    if (uRipple > 0.001) {
+      float lt = log(max(t, 1e-4));
+      float ring = sin(lt * 7.0 - uFlowTime * 6.2832 * 1.5 + snoise(vec3(pn.xy * 2.0, uFlowTime * 0.3)) * 0.8);
+      t *= 1.0 + uRipple * 0.085 * ring * smoothstep(0.02, 0.22, t);
+    }
+    float k0 = sqrt((1.0 - uBeta) / (1.0 + uBeta));
+    vec3 axB = cross(uVelDir, pn);
     vec3 acc = vec3(0.0);
-    float wsum = 0.0;
-    for (int i = 0; i < 10; i++) {
-      float f = float(i) / 9.0;
-      float w = 1.0 - f * 0.75;
-      acc += fetchBg(aberrateDir(d, uBeta * (1.0 - uSmear * 0.55 * f))) * w;
-      wsum += w;
+    vec3 wsum = vec3(1e-4);
+    for (int L = 0; L < 2; L++) {
+      float ph = fract(uFlowTime + float(L) * 0.5);
+      float lw = sin(3.14159 * ph);
+      float kL = k0 * exp(uFlow * 0.6 * (ph - 0.5));
+      float ang = uTwist * (ph - 0.5);
+      vec3 pr = pn * cos(ang) + axB * sin(ang);
+      for (int i = 0; i < 7; i++) {
+        float f = float(i) / 6.0;
+        float k = kL * exp(-uSmear * 0.5 * f);
+        float th = 2.0 * atan(t, k);
+        vec3 s = uVelDir * cos(th) + pr * sin(th);
+        vec3 w = lw * (1.0 - f * 0.7) * mix(vec3(1.0), spectrum(f), uSpectral);
+        acc += fetchBg(s) * w;
+        wsum += w;
+      }
     }
     return acc / wsum;
+  }
+
+  // Warp bubble: the front cap of a sphere around the ship's nose, like a curved pane of bent
+  // space it pushes ahead of itself. Seen from behind the ship through the shell, the view is
+  // refracted (strongly toward the rim, like looking through a curved lens), the flowing light
+  // ahead is mirrored in its surface, a thin-film sheen runs over it and bright lines of light
+  // slide from its apex out to the rim. Returns the light the shell adds; bends d in place.
+  vec3 warpBubble(inout vec3 d) {
+    vec3 oc = uCamPos - uBubblePos;
+    float b = dot(oc, d);
+    float h = b * b - (dot(oc, oc) - uBubbleR * uBubbleR);
+    if (h < 0.0) return vec3(0.0);
+    float th = -b + sqrt(h);
+    if (th <= 0.0) return vec3(0.0);
+    vec3 n = normalize(uCamPos + d * th - uBubblePos);
+    float cn = dot(n, uVelDir);
+    float cap = smoothstep(0.5, 0.78, cn);
+    if (cap <= 0.0) return vec3(0.0);
+    vec3 radial = n - uVelDir * cn;
+    float rl = length(radial);
+    vec3 rn = rl > 1e-4 ? radial / rl : vec3(0.0);
+    float edge = 1.0 - smoothstep(0.55, 1.0, cn);
+    vec3 dIn = d;
+    // refraction: the curved shell acts like a convex lens, the space seen through it bulges
+    // toward the viewer, strongest toward its border
+    d = normalize(d - rn * 0.2 * edge * uBubble * cap);
+    float fres = pow(clamp(1.0 - abs(dot(dIn, n)), 0.0, 1.0), 2.5);
+    // reflection: the shell mirrors the bright, streaming space ahead
+    vec3 rd = normalize(reflect(dIn, rn) + uVelDir * 0.6);
+    vec3 refl = fetchBg(aberrateDir(rd, uBeta)) * 1.6;
+    // lines of light sliding over the shell, apex to rim
+    float lat = acos(clamp(cn, -1.0, 1.0));
+    float bands = pow(0.5 + 0.5 * sin(lat * 14.0 - uFlowTime * 6.2832 * 1.2 + snoise(rn * 2.5 + vec3(0.0, 0.0, uFlowTime * 0.25)) * 1.6), 10.0);
+    vec3 film = 0.5 + 0.5 * cos(6.2832 * (fres * 1.3 + lat * 0.9 + vec3(0.0, 0.33, 0.67)));
+    vec3 sheen = mix(vec3(0.75, 0.86, 1.0), film, 0.45);
+    // glossy highlights: broad arcs of reflected light lying along the curve of the shell (upper
+    // left strong, lower right faint), the way light catches a curved pane of glass; they
+    // breathe with the drive and slide slowly around the shell
+    vec3 camUp = normalize((uCamWorld * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    vec3 camRight = normalize((uCamWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+    float sa = sin(uFlowTime * 0.15) * 0.25;
+    vec3 h1 = normalize(camUp * cos(0.75 + sa) - camRight * sin(0.75 + sa));
+    float arc1 = exp(-pow((lat - 0.6) / 0.045, 2.0)) * pow(max(dot(rn, h1), 0.0), 4.0);
+    float arc2 = exp(-pow((lat - 0.5) / 0.035, 2.0)) * pow(max(dot(rn, -h1), 0.0), 8.0);
+    float glint = arc1 + arc2 * 0.45;
+    vec3 add = refl * sheen * (0.03 + 0.45 * fres) + mix(vec3(0.9, 0.95, 1.0), film, 0.35) * glint * (0.12 + min(refl, vec3(2.0)) * 0.9) + sheen * bands * (0.012 + 0.04 * edge);
+    return add * uBubble * cap;
   }
 
   void main() {
@@ -104,11 +202,16 @@ const LENS_FRAG = /* glsl */ `
       // Doppler: a faint blue shift and brightening ahead, red and dimmer toward the edges
       float D = sqrt(1.0 - uBeta * uBeta) / (1.0 - uBeta * co);
       float k = clamp(uBeta * 1.6, 0.0, 1.0);
-      tint = mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.7), vec3(0.85, 0.95, 1.15), smoothstep(0.8, 1.6, D)) * clamp(mix(1.0, D, 0.35), 0.7, 1.35), k);
+      // relativistic beaming: streaming at light speed, the light ahead is concentrated into a
+      // bright core the stars pour out of (strongest while space is flowing)
+      float bright = mix(clamp(mix(1.0, D, 0.35), 0.7, 1.35), clamp(pow(D, 2.4), 0.45, 3.2), clamp(uFlow, 0.0, 1.0));
+      tint = mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.7), vec3(0.85, 0.95, 1.15), smoothstep(0.8, 1.6, D)) * bright, k);
     }
     if (uEnabled < 0.5) {
-      vec3 base = aberrate ? fetchWarped(dObs) : texture2D(tBg, vUv).rgb;
-      gl_FragColor = vec4(base * tint, 1.0);
+      vec3 shell = vec3(0.0);
+      if (aberrate && uBubble > 0.001) shell = warpBubble(dObs);
+      vec3 base = aberrate ? fetchFlow(dObs) : texture2D(tBg, vUv).rgb;
+      gl_FragColor = vec4(base * tint + shell, 1.0);
       return;
     }
 
@@ -233,6 +336,14 @@ export class LensedScenePass extends Pass {
       beta: 0,
       smear: 0,
       velDir: new THREE.Vector3(0, 0, -1),
+      flow: 0,
+      flowTime: 0,
+      twist: 0,
+      ripple: 0,
+      spectral: 0,
+      bubble: 0,
+      bubblePos: new THREE.Vector3(),
+      bubbleRadius: 17,
     };
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
@@ -259,6 +370,14 @@ export class LensedScenePass extends Pass {
         uBeta: { value: 0 },
         uSmear: { value: 0 },
         uVelDir: { value: new THREE.Vector3(0, 0, -1) },
+        uFlow: { value: 0 },
+        uFlowTime: { value: 0 },
+        uTwist: { value: 0 },
+        uRipple: { value: 0 },
+        uSpectral: { value: 0 },
+        uBubble: { value: 0 },
+        uBubbleR: { value: 17 },
+        uBubblePos: { value: new THREE.Vector3() },
         uColorA: { value: this.params.colorA },
         uColorB: { value: this.params.colorB },
       },
@@ -315,6 +434,15 @@ export class LensedScenePass extends Pass {
     u.uBeta.value = Math.min(0.9, Math.max(0, p.beta));
     u.uSmear.value = Math.min(1, Math.max(0, p.smear));
     u.uVelDir.value.copy(p.velDir).normalize();
+    u.uFlow.value = Math.min(1.5, Math.max(0, p.flow));
+    // keep the phase small for float precision; the shader only needs it modulo a few cycles
+    u.uFlowTime.value = p.flowTime % 400;
+    u.uTwist.value = p.twist;
+    u.uRipple.value = Math.min(1, Math.max(0, p.ripple));
+    u.uSpectral.value = Math.min(1, Math.max(0, p.spectral));
+    u.uBubble.value = Math.min(1.5, Math.max(0, p.bubble));
+    u.uBubbleR.value = p.bubbleRadius;
+    u.uBubblePos.value.copy(p.bubblePos);
 
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.clear(true, true, false);
