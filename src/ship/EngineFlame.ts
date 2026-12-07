@@ -33,7 +33,7 @@ const FLAME_FRAG = /* glsl */ `
     float shock = mix(1.0, 0.4 + 1.9 * md, uDiamond * mix(0.5, 1.0, uCore));
     float i = body * fade * (0.55 + 0.45 * n) * mix(1.0, diamonds, 0.35 * uCore * (1.0 - uDiamond)) * shock;
     vec3 col = mix(uColor, uHot, pow(fade, 3.0) * uCore + uWarp * 0.4);
-    gl_FragColor = vec4(col * i * (0.2 + uThrottle * 0.55) * (1.0 - uWarp * 0.35), 1.0);
+    gl_FragColor = vec4(col * i * (0.2 + uThrottle * 0.55) * (1.0 - uWarp * 0.6), 1.0);
   }
 `;
 
@@ -135,7 +135,7 @@ export class EngineFlame {
       m.uniforms.uWarp.value = warp;
       m.uniforms.uDiamond.value = diamonds;
     }
-    this.glowMat.uniforms.uIntensity.value = (0.08 + t * 0.14 + charge * 0.5 + warp * 0.15) * (1 - kill);
+    this.glowMat.uniforms.uIntensity.value = (0.08 + t * 0.14 + charge * 0.5) * (1 - warp * 0.6) * (1 - kill);
   }
 
   update(time: number): void {

@@ -194,7 +194,7 @@ export class EngineExhaust {
     for (const name of ['position', 'aTan', 'aAge', 'aWidth']) this.geometry.getAttribute(name).needsUpdate = true;
     this.material.uniforms.uTime.value = time;
     this.material.uniforms.uIntensity.value = intensity;
-    this.material.uniforms.uPower.value = (0.15 + Math.min(1.5, throttle) * 0.4) * (1 - warp * 0.45);
+    this.material.uniforms.uPower.value = (0.15 + Math.min(1.5, throttle) * 0.4) * (1 - warp * 0.8);
   }
 
   /** Wipe the wake (used when the ship is teleported). */

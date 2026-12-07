@@ -139,11 +139,11 @@ export class Ship {
     // Emissive pulses
     const pulse = 1 + this.charge * (0.8 + 0.6 * Math.sin(time * 18)) + this.warp * 0.8;
     this.parts.stripMaterial.color.copy(this.baseStrip).multiplyScalar(pulse);
-    this.parts.nozzleGlowMaterial.color.copy(this.baseNozzle).multiplyScalar(0.4 + thr * 0.7 + this.charge * 1.2 + this.warp * 0.5);
-    this.light.intensity = (25 + thr * 60 * (1 + sup) + this.charge * 160 + this.warp * 120) * (1 - wd * 0.75) * 0.5;
+    this.parts.nozzleGlowMaterial.color.copy(this.baseNozzle).multiplyScalar((0.4 + thr * 0.7 + this.charge * 1.2) * (1 - this.warp * 0.55));
+    this.light.intensity = (25 + thr * 60 * (1 + sup) + this.charge * 160 + this.warp * 30) * (1 - wd * 0.75) * 0.5;
     for (const t of this.parts.turbines) {
       t.uniforms.uTime.value = time;
-      t.uniforms.uPower.value = Math.min(1.5, thr + this.charge * 0.8 + this.warp * 0.5) * (1 - wd * 0.8);
+      t.uniforms.uPower.value = Math.min(1.5, thr + this.charge * 0.8) * (1 - this.warp * 0.55) * (1 - wd * 0.8);
     }
 
     for (const nl of this.parts.navLights) {

@@ -480,7 +480,8 @@ export class WarpSequence {
         // the white crossing frame from the throat fades out as space opens up around us; at
         // the end a second flash drops the ship out of light speed
         fx.flash = Math.max(1 - smoothstep(0, 0.9, t), smoothstep(dur - 0.45, dur, t) * 0.9);
-        fx.radialBlur = 0.2 + 0.12 * surge;
+        // keep the frame crisp: the sense of speed comes from the streaming sky, not from blur
+        fx.radialBlur = 0.04 + 0.04 * surge;
         fx.aberration = 0.001 + 0.0012 * surge;
         fx.warpTint = 0.06;
         fx.transitIntensity = 0.6 + smoothstep(0, 1.2, t) * 0.35 + surge * 0.1;
@@ -490,7 +491,7 @@ export class WarpSequence {
         const squeeze = smoothstep(0, dur, t);
         const on = smoothstep(0, 1.1, t);
         fx.beta = 0.4 + 0.08 * squeeze + 0.05 * surge;
-        fx.smear = 0.55 + 0.1 * squeeze + 0.3 * surge;
+        fx.smear = 0.42 + 0.08 * squeeze + 0.2 * surge;
         fx.flow = on * (0.9 + 0.35 * surge);
         fx.twist = 0.55 * on;
         fx.ripple = on * (0.5 + 0.35 * surge);
@@ -534,7 +535,7 @@ export class WarpSequence {
         fx.flash = 0.9 * (1 - smoothstep(0, 0.7, t));
         fx.lensShock = t < 2.4 ? t / 2.4 : -1;
         fx.lensSwirl = lerp(1.2, 0.15, c);
-        fx.radialBlur = 0.2 * Math.exp(-t * 0.7);
+        fx.radialBlur = 0.05 * Math.exp(-t * 0.7);
         fx.aberration = 0.0005 + 0.0008 * Math.exp(-t * 0.9);
         fx.warpTint = 0.1 * Math.exp(-t * 0.9);
         // camera: chase, then a sweeping reveal shot, then back to chase

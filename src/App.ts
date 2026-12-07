@@ -772,7 +772,7 @@ export class App implements SequenceHost {
     const side = this.tmp.crossVectors(fwd, up).normalize();
     this.beamLight.position.copy(s.group.position).addScaledVector(fwd, 100).addScaledVector(up, 45);
     this.beamLight.target.position.copy(s.group.position);
-    this.beamLight.intensity = on * (2.2 + fx.surge * 1.6);
+    this.beamLight.intensity = on * (0.35 + fx.surge * 0.3);
     const tints = [0x9fc4ff, 0xffffff, 0xffc89a];
     for (let i = 0; i < this.sweepLights.length; i++) {
       const l = this.sweepLights[i];
@@ -791,7 +791,8 @@ export class App implements SequenceHost {
         .addScaledVector(up, 2.5 + Math.abs(Math.sin(a)) * 3);
       const bell = Math.pow(Math.sin(Math.PI * ph), 2);
       l.color.setHex(tints[i]);
-      l.intensity = on * bell * (700 + fx.surge * 900);
+      // (the hull is polished metal: modest lights give crisp moving glints instead of a white-out)
+      l.intensity = on * bell * (22 + fx.surge * 26);
     }
   }
 
