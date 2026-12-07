@@ -71,9 +71,10 @@ export class Starfield {
       starColor(Math.pow(r(), 1.0 - (bias - 0.5)) , c);
       // magnitude distribution: many faint, few bright
       const mag = Math.pow(r(), 9.0);
-      const bright = 0.22 + mag * 2.2;
+      const faint = r();
+      const bright = 0.12 + faint * faint * 0.5 + mag * 2.6;
       col.set([c.r * bright, c.g * bright, c.b * bright], i * 3);
-      size[i] = 1.0 + mag * 5.0 + r() * 0.8;
+      size[i] = 2.0 + mag * 4.0;
       phase[i] = r() * 100;
     }
     const g = new THREE.BufferGeometry();
@@ -96,24 +97,29 @@ export class Starfield {
         attribute float aPhase;
         uniform float uTime, uPixelRatio;
         varying vec3 vColor;
+        varying float vBig;
         void main() {
+          // no atmosphere in space: stars do not twinkle
           vColor = color;
-          float tw = 0.75 + 0.25 * sin(uTime * (1.3 + fract(aPhase) * 2.5) + aPhase);
-          vColor *= tw;
+          vBig = smoothstep(2.4, 5.0, aSize);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
+          // at infinity: behind every planet, moon and sun
+          gl_Position.z = gl_Position.w * 0.999999;
           gl_PointSize = aSize * uPixelRatio;
         }
       `,
       fragmentShader: /* glsl */ `
         uniform float uBrightness;
         varying vec3 vColor;
+        varying float vBig;
         void main() {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float d = dot(p, p);
           if (d > 1.0) discard;
-          float core = exp(-d * 9.0);
-          float halo = exp(-d * 2.5) * 0.35;
+          // tight optical point-spread: a sharp core, with a faint halo only on the brightest stars
+          float core = exp(-d * 16.0);
+          float halo = exp(-d * 4.0) * 0.18 * vBig;
           gl_FragColor = vec4(vColor * (core + halo) * uBrightness, 1.0);
         }
       `,
@@ -131,7 +137,7 @@ export class Starfield {
     for (let i = 0; i < m; i++) {
       mpos.set([(r() - 0.5) * 4000, (r() - 0.5) * 4000, (r() - 0.5) * 4000], i * 3);
       starColor(r(), c);
-      const b = 0.25 + Math.pow(r(), 6) * 1.4;
+      const b = 0.15 + Math.pow(r(), 6) * 1.2;
       mcol.set([c.r * b, c.g * b, c.b * b], i * 3);
       msize[i] = 1.2 + r() * 2.2;
     }
@@ -160,10 +166,11 @@ export class Starfield {
           vec3 wp = uCam + rel;
           float dist = length(rel);
           vFade = smoothstep(uBox * 0.5, uBox * 0.3, dist) * smoothstep(20.0, 120.0, dist);
-          vColor = color;
+          vColor = color * clamp(1400.0 / dist, 0.5, 1.6);
           vec4 mv = viewMatrix * vec4(wp, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = aSize * uPixelRatio * clamp(900.0 / dist, 0.6, 2.5);
+          gl_Position.z = gl_Position.w * 0.999999;
+          gl_PointSize = 2.2 * uPixelRatio;
         }
       `,
       fragmentShader: /* glsl */ `
@@ -173,7 +180,7 @@ export class Starfield {
           vec2 p = gl_PointCoord * 2.0 - 1.0;
           float d = dot(p, p);
           if (d > 1.0) discard;
-          gl_FragColor = vec4(vColor * exp(-d * 6.0) * vFade, 1.0);
+          gl_FragColor = vec4(vColor * exp(-d * 14.0) * vFade, 1.0);
         }
       `,
     });

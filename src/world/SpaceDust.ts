@@ -10,7 +10,7 @@ export class SpaceDust {
   readonly material: THREE.ShaderMaterial;
   private readonly geometry: THREE.InstancedBufferGeometry;
 
-  constructor(count = 2600, box = 600, seed = 7) {
+  constructor(count = 1100, box = 600, seed = 7) {
     const r = rng(seed);
     const base = new THREE.PlaneGeometry(1, 1);
     base.translate(0, 0.5, 0);
@@ -62,7 +62,7 @@ export class SpaceDust {
           gl_Position = projectionMatrix * p;
           float dist = length(rel);
           vAlpha = smoothstep(uBox * 0.5, uBox * 0.25, dist) * smoothstep(2.0, 12.0, dist);
-          vAlpha *= (0.25 + aRand.x * 0.75) * (1.0 - position.y * 0.85) * clamp(0.25 + speed / 220.0, 0.0, 1.5);
+          vAlpha *= 0.55 * (0.25 + aRand.x * 0.75) * (1.0 - position.y * 0.85) * clamp(speed / 380.0 - 0.08, 0.0, 1.4);
           vX = position.x;
         }
       `,

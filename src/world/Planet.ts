@@ -16,6 +16,8 @@ export interface PlanetOptions {
   seed: number;
   rotationSpeed?: number;
   tilt?: number;
+  /** Night-side fill light (sky ambient). */
+  fill?: THREE.Color;
 }
 
 const KIND_INDEX: Record<PlanetKind, number> = { gas: 0, rocky: 1, ocean: 2, ice: 3 };
@@ -45,6 +47,7 @@ export class Planet {
         uKind: { value: KIND_INDEX[opts.kind] },
         uSeed: { value: opts.seed },
         uTime: { value: 0 },
+        uFill: { value: opts.fill ?? new THREE.Color(0.02, 0.02, 0.025) },
       },
       vertexShader: /* glsl */ `
         varying vec3 vObj;
@@ -59,7 +62,7 @@ export class Planet {
         }
       `,
       fragmentShader: /* glsl */ `
-        uniform vec3 uSunDir, uSunColor, uA, uB, uC, uAtmo;
+        uniform vec3 uSunDir, uSunColor, uA, uB, uC, uAtmo, uFill;
         uniform float uKind, uSeed, uTime;
         varying vec3 vObj;
         varying vec3 vNormalW;
@@ -73,11 +76,14 @@ export class Planet {
           if (uKind < 0.5) {
             // gas giant: turbulent latitude bands
             float warp = fbm3(p * 3.0 + vec3(uSeed)) * 0.35;
-            float lat = p.y + warp * 0.35;
-            float bands = sin(lat * 22.0 + fbm3(p * 6.0 + uSeed) * 2.0) * 0.5 + 0.5;
-            float fine = sin(lat * 70.0 + warp * 6.0) * 0.5 + 0.5;
-            albedo = mix(uA, uB, bands);
-            albedo = mix(albedo, uC, fine * 0.3);
+            float lat = p.y + warp * 0.12;
+            float bands = sin(lat * 18.0 + fbm3(p * 5.0 + uSeed) * 1.2) * 0.5 + 0.5;
+            float fine = sin(lat * 85.0 + warp * 4.0) * 0.5 + 0.5;
+            // zonal streaks: noise stretched along longitude
+            float streak = fbm5(vec3(p.x * 3.0, lat * 60.0, p.z * 3.0) + uSeed);
+            albedo = mix(uA, uB, smoothstep(0.15, 0.85, bands));
+            albedo = mix(albedo, uC, fine * 0.18 + smoothstep(0.1, 0.6, streak) * 0.2);
+            albedo *= 0.92 + 0.16 * streak;
             // storm
             vec3 stormC = normalize(vec3(0.6, -0.3, 0.74));
             float st = smoothstep(0.18, 0.0, distance(p, stormC));
@@ -113,14 +119,21 @@ export class Planet {
           vec3 n = normalize(vNormalW);
           vec3 v = normalize(cameraPosition - vPosW);
           float ndl = dot(n, uSunDir);
-          float diff = smoothstep(-0.15, 1.0, ndl);
+          float ndv = max(dot(n, v), 0.0);
+          // Lambert with a soft but narrow terminator (atmospheric penumbra)
+          float diff = max(ndl, 0.0) * smoothstep(-0.06, 0.12, ndl);
+          // limb darkening: strong on gas giants, mild on solid bodies
+          float limb = mix(1.0, pow(ndv, uKind < 0.5 ? 0.45 : 0.18), 0.85);
           vec3 h = normalize(uSunDir + v);
-          float sp = pow(max(dot(n, h), 0.0), 60.0) * spec;
-          float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-          vec3 col = albedo * diff * uSunColor * 1.2 + sp * uSunColor;
-          col += uAtmo * fres * smoothstep(-0.3, 0.6, ndl) * 0.8;
+          float sp = pow(max(dot(n, h), 0.0), 80.0) * spec;
+          float fres = pow(1.0 - ndv, 4.0);
+          vec3 col = albedo * diff * limb * uSunColor * 1.25 + sp * uSunColor * 0.8;
+          // atmosphere: thin lit rim and a warm scattering band along the terminator
+          col += uAtmo * fres * smoothstep(-0.2, 0.5, ndl) * 0.55;
+          col += uAtmo * vec3(1.0, 0.75, 0.55) * exp(-abs(ndl) * 14.0) * 0.06 * step(1.5, uKind);
           col += vec3(1.0, 0.7, 0.35) * emissive * smoothstep(0.1, -0.2, ndl);
-          col += albedo * 0.012;
+          // night side: faint fill from the surrounding nebulae / galaxy, brighter toward the limb
+          col += albedo * uFill * (0.6 + 0.8 * (1.0 - ndv)) * (1.0 - diff);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -192,8 +205,10 @@ export class Planet {
         vertexShader: /* glsl */ `
           varying vec3 vLocal;
           varying vec3 vWorld;
+          varying vec3 vNormal;
           void main() {
             vLocal = position;
+            vNormal = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
             vec4 wp = modelMatrix * vec4(position, 1.0);
             vWorld = wp.xyz;
             gl_Position = projectionMatrix * viewMatrix * wp;
@@ -204,6 +219,7 @@ export class Planet {
           uniform float uInner, uOuter, uPlanetR;
           varying vec3 vLocal;
           varying vec3 vWorld;
+          varying vec3 vNormal;
           float h(float x) { return fract(sin(x * 91.7) * 43758.5); }
           void main() {
             float r = length(vLocal.xy);
@@ -220,9 +236,15 @@ export class Planet {
             vec3 toP = vWorld - uCenter;
             float along = dot(toP, -uSunDir);
             vec3 perp = toP + uSunDir * along;
-            float shadow = (along > 0.0 && length(perp) < uPlanetR) ? 0.12 : 1.0;
-            vec3 col = uColor * uSunColor * shadow * (0.6 + 0.6 * bands);
-            gl_FragColor = vec4(col, density * 0.85);
+            float shadow = along > 0.0 ? mix(0.03, 1.0, smoothstep(uPlanetR * 0.97, uPlanetR * 1.03, length(perp))) : 1.0;
+            // the face away from the sun is only lit by light filtering through the ring
+            vec3 v = normalize(cameraPosition - vWorld);
+            float ls = dot(vNormal, uSunDir), lv = dot(vNormal, v);
+            float face = ls * lv > 0.0 ? 1.0 : 0.25 + 0.25 * (1.0 - density);
+            float elev = 0.35 + 0.65 * sqrt(abs(ls));
+            float fine = 0.85 + 0.15 * sin(t * 900.0 + h(floor(t * 160.0)) * 6.28);
+            vec3 col = uColor * uSunColor * shadow * face * elev * (0.55 + 0.5 * bands) * fine;
+            gl_FragColor = vec4(col, density * 0.8);
           }
         `,
       });

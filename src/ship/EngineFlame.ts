@@ -74,7 +74,7 @@ export class EngineFlame {
         vertexShader: FLAME_VERT,
         fragmentShader: FLAME_FRAG,
       });
-    this.coreMat = mk(new THREE.Color(0.6, 1.4, 3.2), new THREE.Color(3.5, 4.0, 5.0), 1);
+    this.coreMat = mk(new THREE.Color(0.5, 1.1, 2.4), new THREE.Color(1.6, 2.0, 2.8), 1);
     this.plumeMat = mk(new THREE.Color(0.08, 0.3, 1.4), new THREE.Color(0.4, 0.9, 2.2), 0);
     this.core = new THREE.Mesh(this.geo, this.coreMat);
     this.plume = new THREE.Mesh(this.geo, this.plumeMat);
@@ -126,7 +126,7 @@ export class EngineFlame {
       m.uniforms.uThrottle.value = Math.min(1.5, t + charge * 0.6);
       m.uniforms.uWarp.value = warp;
     }
-    this.glowMat.uniforms.uIntensity.value = 0.18 + t * 0.3 + charge * 1.0 + warp * 0.6;
+    this.glowMat.uniforms.uIntensity.value = 0.1 + t * 0.18 + charge * 0.6 + warp * 0.4;
   }
 
   update(time: number): void {

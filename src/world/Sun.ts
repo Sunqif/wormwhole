@@ -12,6 +12,19 @@ export const BILLBOARD_VERT = /* glsl */ `
   }
 `;
 
+/** Billboard drawn at the far plane: always behind planets (nebulae, star glows). */
+export const BILLBOARD_FAR_VERT = /* glsl */ `
+  uniform float uSize;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+    mv.xy += position.xy * uSize;
+    gl_Position = projectionMatrix * mv;
+    gl_Position.z = gl_Position.w * 0.999998;
+  }
+`;
+
 /** A star: HDR core, corona glow and anamorphic flare streak. */
 export class Sun {
   readonly group = new THREE.Group();
@@ -37,7 +50,7 @@ export class Sun {
         uIntensity: { value: intensity },
         uTime: { value: 0 },
       },
-      vertexShader: BILLBOARD_VERT,
+      vertexShader: BILLBOARD_FAR_VERT,
       fragmentShader: /* glsl */ `
         uniform vec3 uColor;
         uniform float uIntensity, uTime;
@@ -46,10 +59,9 @@ export class Sun {
           vec2 p = vUv * 2.0 - 1.0;
           float r = length(p);
           float a = atan(p.y, p.x);
-          float glow = exp(-r * 7.0) * 2.5 + exp(-r * 2.6) * 0.35;
-          float rays = pow(abs(sin(a * 6.0 + uTime * 0.05)), 40.0) * exp(-r * 4.0) * 0.6;
-          float streak = exp(-abs(p.y) * 120.0) * exp(-abs(p.x) * 2.5) * 0.9;
-          float v = (glow + rays + streak) * smoothstep(1.0, 0.7, r);
+          float glow = exp(-r * 9.0) * 2.2 + exp(-r * 3.2) * 0.22;
+          float spikes = (exp(-abs(p.y) * 260.0) * exp(-abs(p.x) * 5.0) + exp(-abs(p.x) * 260.0) * exp(-abs(p.y) * 5.0)) * 0.25;
+          float v = (glow + spikes + 0.0 * a * uTime) * smoothstep(1.0, 0.6, r);
           gl_FragColor = vec4(uColor * v * uIntensity, 1.0);
         }
       `,

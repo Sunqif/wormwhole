@@ -86,6 +86,7 @@ export class Galaxy {
           vColor = color;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
+          gl_Position.z = gl_Position.w * 0.999998;
           gl_PointSize = clamp(aSize * uScale / -mv.z, 0.8, 8.0) * uPixelRatio;
         }
       `,
@@ -116,6 +117,7 @@ export class Galaxy {
           vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           mv.xy += position.xy * uSize;
           gl_Position = projectionMatrix * mv;
+          gl_Position.z = gl_Position.w * 0.999998;
         }
       `,
       fragmentShader: /* glsl */ `

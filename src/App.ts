@@ -9,6 +9,7 @@ import { Ship } from './ship/Ship';
 import { FlightController } from './ship/FlightController';
 import { Wormhole } from './wormhole/Wormhole';
 import { Tunnel } from './wormhole/Tunnel';
+import { WarpStreaks } from './wormhole/WarpStreaks';
 import { PostFX } from './post/PostFX';
 import { WarpSequence, lookQuat, APPROACH_DISTANCE, type SequenceHost } from './sequence/WarpSequence';
 import { Phase, PHASE_LABELS } from './sequence/PhaseTimeline';
@@ -17,7 +18,7 @@ import { HUD } from './ui/HUD';
 import { FlightInstruments } from './ui/FlightInstruments';
 import { Director, loadSettings, DEFAULT_SETTINGS, type DirectorSettings } from './ui/Director';
 import { StartScreen, PauseScreen } from './ui/Menus';
-import { clamp, damp, lerp } from './utils/math';
+import { clamp, damp, lerp, smoothstep } from './utils/math';
 
 type AppState = 'loading' | 'menu' | 'playing' | 'paused';
 
@@ -47,6 +48,9 @@ export class App implements SequenceHost {
   private wormhole!: Wormhole;
   private tunnel!: Tunnel;
   private dust!: SpaceDust;
+  private warpStreaks!: WarpStreaks;
+  private warpFactor = 0;
+  private readonly bufSize = new THREE.Vector2();
   private sequence!: WarpSequence;
   private readonly audio = new AudioEngine();
   private hud!: HUD;
@@ -101,8 +105,9 @@ export class App implements SequenceHost {
       this.wormhole = new Wormhole();
       this.tunnel = new Tunnel();
       this.dust = new SpaceDust();
+      this.warpStreaks = new WarpStreaks();
 
-      this.fg.add(this.hemi, this.sun, this.sun.target, this.ship.group, this.ship.trail.points, this.wormhole.group, this.dust.mesh);
+      this.fg.add(this.hemi, this.sun, this.sun.target, this.ship.group, this.ship.exhaust.mesh, this.wormhole.group, this.dust.mesh, this.warpStreaks.mesh);
 
       await step(0.7, 'CALIBRATING LENS');
       this.post = new PostFX(this.engine.renderer, this.origin.bgScene, this.fg, this.engine.camera);
@@ -233,6 +238,7 @@ export class App implements SequenceHost {
     if (!key || key === 'wormholeHue') {
       this.wormhole.setHue(s.wormholeHue);
       this.tunnel.setHue(s.wormholeHue);
+      this.warpStreaks.setColor(this.wormhole.colorA);
     }
     if (!key || key === 'warpSpeed') this.sequence.timeline.speed = s.warpSpeed;
     if (!key || key === 'shipSpeed') {
@@ -530,6 +536,7 @@ export class App implements SequenceHost {
     this.origin.update(dt, time, this.engine.camera, pr, this.active === this.origin);
     this.destination.update(dt, time, this.engine.camera, pr, this.active === this.destination);
     this.dust.update(this.engine.camera.position, this.ship.velocity);
+    this.updateWarpStreaks(dt, time);
     if (this.sequence.fx.inTunnel) {
       const fx = this.sequence.fx;
       this.tunnel.update(time, this.engine.camera.position, fx.tunnelStretch, fx.tunnelExit, fx.tunnelIntensity * (0.6 + 0.4 * this.settings.fxIntensity));
@@ -608,6 +615,21 @@ export class App implements SequenceHost {
     this.hud.showPrompt(this.discovered && this.state === 'playing');
   }
 
+  /** Light-speed star streaks: driven by the ship's warp factor (and, faintly, by high cruise speed). */
+  private updateWarpStreaks(dt: number, time: number): void {
+    const seqWarp = this.sequence.active ? this.ship.warp : 0;
+    const cruise = this.sequence.active ? 0 : smoothstep(300, 1100, this.ship.velocity.length()) * 0.3;
+    const target = Math.max(seqWarp, cruise);
+    this.warpFactor += (target - this.warpFactor) * damp(10, dt);
+    const wf = this.warpFactor;
+    const k = Math.min(1.4, this.settings.fxIntensity);
+    const vis = smoothstep(0.05, 0.9, wf) * k;
+    const speed = 150 + wf * wf * 9500;
+    const twist = this.sequence.phase === Phase.Tunnel ? 0.5 + 0.25 * Math.sin(time * 0.35) : 0.1 * wf;
+    this.engine.renderer.getDrawingBufferSize(this.bufSize);
+    this.warpStreaks.update(dt, vis, speed, 0.045, twist, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
+  }
+
   private updateWormholeFx(dt: number, time: number): void {
     const w = this.wormhole;
     w.update(dt, time, this.engine.pixelRatio);
@@ -642,6 +664,8 @@ export class App implements SequenceHost {
     u.uFlash.value = fx.flash;
     u.uFade.value = fx.fade;
     u.uWarpTint.value = fx.warpTint * k;
+    // space curvature at light speed: the view bulges around the vanishing point
+    u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.55 * Math.min(1.3, k);
     u.uTintColor.value.copy(this.wormhole.colorA);
     const lb = this.demo || this.sequence.active ? Math.max(fx.letterbox, this.demo ? 1 : 0) : 0;
     u.uLetterbox.value += (lb - u.uLetterbox.value) * 0.06;
@@ -795,6 +819,7 @@ export class App implements SequenceHost {
     this.wormhole.dispose();
     this.tunnel.dispose();
     this.dust.dispose();
+    this.warpStreaks.dispose();
     this.pmrem.dispose();
     this.input.dispose();
     this.audio.dispose();

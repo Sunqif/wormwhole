@@ -95,8 +95,8 @@ export const DESTINATION: UniverseDefinition = {
     focus: V(0.3, 0.3, -0.9),
   },
   suns: [
-    { position: V(-12000, 5200, -15500), radius: 420, color: C(1.0, 0.78, 0.45), intensity: 1.3 },
-    { position: V(-10600, 4300, -16300), radius: 230, color: C(0.6, 0.75, 1.0), intensity: 1.5 },
+    { position: V(-15500, 5600, -9500), radius: 420, color: C(1.0, 0.82, 0.55), intensity: 1.3 },
+    { position: V(-14400, 4700, -10600), radius: 230, color: C(0.6, 0.75, 1.0), intensity: 1.5 },
   ],
   planets: [
     {

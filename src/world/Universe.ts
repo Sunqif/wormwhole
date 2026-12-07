@@ -100,7 +100,7 @@ export class Universe {
       this.bgScene.add(sun.group);
     }
     for (const p of def.planets) {
-      const planet = new Planet(p, this.sunDirection, this.sunColor);
+      const planet = new Planet({ ...p, fill: p.fill ?? def.ambient.clone().multiplyScalar(1.2) }, this.sunDirection, this.sunColor);
       this.planets.push(planet);
       this.bgScene.add(planet.group);
     }

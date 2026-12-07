@@ -88,9 +88,9 @@ export class Tunnel {
           float near = smoothstep(4500.0, 300.0, dist);
           vec3 col = mix(uColorA, uColorB, clamp(n1 + 0.5, 0.0, 1.0));
           float base = 0.012 + 0.05 * smoothstep(0.0, 0.8, n1);
-          float e = base + filaments * 0.55 + bands * 0.15 + (gridA + gridB) * 0.0 + pulse * 0.35;
+          float e = base * 0.6 + filaments * 0.16 + bands * 0.05 + (gridA + gridB) * 0.0 + pulse * 0.1;
           col = mix(vec3(0.75, 0.82, 0.95), col, 0.45);
-          vec3 c = col * e + vec3(0.9, 0.95, 1.0) * filaments * filaments * 0.3;
+          vec3 c = col * e + vec3(0.9, 0.95, 1.0) * filaments * filaments * 0.06;
           gl_FragColor = vec4(c * near * uIntensity, 1.0);
         }
       `,
@@ -121,7 +121,7 @@ export class Tunnel {
           float wisps = smoothstep(0.0, 0.7, n);
           float dist = length(vWorld - uCamPos);
           float near = smoothstep(6000.0, 500.0, dist);
-          vec3 col = mix(uColorB, uColorA, wisps) * (0.01 + wisps * 0.12);
+          vec3 col = mix(uColorB, uColorA, wisps) * (0.006 + wisps * 0.06);
           gl_FragColor = vec4(col * near * uIntensity, 1.0);
         }
       `,

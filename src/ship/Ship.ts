@@ -1,20 +1,20 @@
 import * as THREE from 'three';
 import { buildShipModel, type ShipModelParts } from './ShipModel';
 import { EngineFlame } from './EngineFlame';
-import { EngineTrail } from './EngineTrail';
+import { EngineExhaust } from './EngineExhaust';
 import { ChargeField } from './ChargeField';
 import { damp } from '../utils/math';
 
 /**
  * The player spacecraft: pose (group), visual model with banking, engine
- * plumes, world-space particle trail, warp-charge field and engine light.
+ * plumes, continuous plasma wake, warp-charge field and engine light.
  * Motion is driven externally (FlightController / Autopilot / sequence).
  */
 export class Ship {
   readonly group = new THREE.Group();
   /** Visual-only rotation offsets (bank/pitch wobble) live here. */
   readonly body = new THREE.Group();
-  readonly trail = new EngineTrail(9000);
+  readonly exhaust: EngineExhaust;
   readonly velocity = new THREE.Vector3();
   readonly forward = new THREE.Vector3(0, 0, -1);
 
@@ -43,6 +43,7 @@ export class Ship {
     this.group.name = 'Ship';
     this.baseStrip.copy(this.parts.stripMaterial.color);
     this.baseNozzle.copy(this.parts.nozzleGlowMaterial.color);
+    this.exhaust = new EngineExhaust(this.parts.nozzles.map((n) => n.radius));
 
     for (const nz of this.parts.nozzles) {
       const f = new EngineFlame(nz.radius, nz.main ? 9 : 6.5, Math.random() * 10);
@@ -75,19 +76,19 @@ export class Ship {
   teleport(position: THREE.Vector3, quaternion: THREE.Quaternion): void {
     this.group.position.copy(position);
     this.group.quaternion.copy(quaternion);
-    this.trail.clear();
+    this.exhaust.clear();
   }
 
   setEngineColor(c: THREE.Color): void {
-    const core = c.clone().lerp(new THREE.Color(1, 1, 1), 0.35).multiplyScalar(3.2);
+    const core = c.clone().lerp(new THREE.Color(1, 1, 1), 0.35).multiplyScalar(2.2);
     const plume = c.clone().multiplyScalar(1.3);
     for (const f of this.flames) f.setColor(core, plume);
-    this.trail.setColors(c.clone().lerp(new THREE.Color(1, 1, 1), 0.4).multiplyScalar(3), c.clone().multiplyScalar(0.9));
+    this.exhaust.setColors(c.clone().lerp(new THREE.Color(1, 1, 1), 0.55).multiplyScalar(1.4), c.clone().multiplyScalar(0.35));
     this.charger.setColor(c);
     this.light.color.copy(c).lerp(new THREE.Color(1, 1, 1), 0.3);
     this.baseStrip.copy(c).multiplyScalar(0.7);
     for (const t of this.parts.turbines) t.uniforms.uColor.value.copy(c).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(1.4);
-    this.baseNozzle.copy(c).lerp(new THREE.Color(1, 1, 1), 0.5).multiplyScalar(5);
+    this.baseNozzle.copy(c).lerp(new THREE.Color(1, 1, 1), 0.4).multiplyScalar(2.6);
   }
 
   setTrailIntensity(v: number): void {
@@ -132,18 +133,15 @@ export class Ship {
 
     this.charger.update(time, this.charge, pixelRatio);
 
-    // Exhaust particles in world space
+    // Continuous plasma wake in world space
     const back = this.tmp.copy(this.forward).negate();
-    const speed = this.velocity.length();
-    const rate = (70 + thr * 220 + Math.min(speed, 600) * 0.15) * (1 - this.warp * 0.75);
-    this.trail.emit(dt, time, this.nozzleWorld, back, this.velocity, rate, 25 + thr * 55);
-    this.trail.update(time, pixelRatio, this.trailIntensity);
+    this.exhaust.update(time, this.nozzleWorld, back, this.velocity, thr, this.warp, this.trailIntensity);
   }
 
   dispose(): void {
     for (const d of this.parts.disposables) d.dispose();
     for (const f of this.flames) f.dispose();
-    this.trail.dispose();
+    this.exhaust.dispose();
     this.charger.dispose();
     this.light.dispose();
   }

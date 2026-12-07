@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { NOISE_GLSL } from '../shaders/noise';
 import { rng, randomOnSphere } from '../utils/math';
-import { BILLBOARD_VERT } from './Sun';
+import { BILLBOARD_FAR_VERT } from './Sun';
 
 export interface NebulaOptions {
   count: number;
@@ -49,7 +49,7 @@ export class Nebula {
           uOpacity: { value: 1 },
           uTime: { value: 0 },
         },
-        vertexShader: BILLBOARD_VERT,
+        vertexShader: BILLBOARD_FAR_VERT,
         fragmentShader: /* glsl */ `
           uniform vec3 uC1, uC2;
           uniform float uSeed, uOpacity, uTime;

@@ -21,6 +21,7 @@ const FinalShader = {
     uFade: { value: 0 },
     uLetterbox: { value: 0 },
     uWarpTint: { value: 0 },
+    uWarpCurve: { value: 0 },
     uTintColor: { value: new THREE.Color(0.4, 0.7, 1) },
     uExposure: { value: 0.9 },
     uSaturation: { value: 0.72 },
@@ -33,7 +34,7 @@ const FinalShader = {
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
     uniform vec2 uResolution, uBlurCenter;
-    uniform float uTime, uAberration, uRadialBlur, uVignette, uGrain, uFlash, uFade, uLetterbox, uWarpTint, uExposure, uSaturation, uContrast;
+    uniform float uTime, uAberration, uRadialBlur, uVignette, uGrain, uFlash, uFade, uLetterbox, uWarpTint, uWarpCurve, uExposure, uSaturation, uContrast;
     uniform vec3 uFlashColor, uTintColor;
     varying vec2 vUv;
 
@@ -49,7 +50,15 @@ const FinalShader = {
 
     void main() {
       vec2 uv = vUv;
-      float dist = length(uv - 0.5);
+      // Warp curvature: magnify toward the vanishing point, leave the frame edges in place,
+      // so space appears to bulge and stretch around the direction of travel.
+      if (uWarpCurve > 0.001) {
+        vec2 d0 = (vUv - uBlurCenter) * vec2(uResolution.x / uResolution.y, 1.0);
+        float r2 = dot(d0, d0);
+        float s = mix(1.0, 0.78 + 0.6 * min(r2, 0.37), uWarpCurve);
+        uv = uBlurCenter + (vUv - uBlurCenter) * s;
+      }
+      float dist = length(vUv - 0.5);
       float ca = uAberration * (0.4 + dist * 2.0);
       vec3 col = sampleCA(uv, ca);
 
@@ -94,12 +103,12 @@ const FinalShader = {
       col *= 1.0 - uFade;
 
       // Grain
-      float n = hash(uv * uResolution + fract(uTime * 13.7) * 100.0) - 0.5;
+      float n = hash(vUv * uResolution + fract(uTime * 13.7) * 100.0) - 0.5;
       col += n * uGrain * (0.25 + l * 0.4);
 
       // Letterbox bars for cinematic sequences
       float bar = uLetterbox * 0.11;
-      if (uv.y < bar || uv.y > 1.0 - bar) col *= 0.0;
+      if (vUv.y < bar || vUv.y > 1.0 - bar) col *= 0.0;
 
       gl_FragColor = vec4(max(col, 0.0), 1.0);
     }
