@@ -95,7 +95,8 @@ export class Ship {
     this.exhaust.setColors(c.clone().lerp(new THREE.Color(1, 1, 1), 0.55).multiplyScalar(1.4), c.clone().multiplyScalar(0.35));
     this.rings.setColor(c);
     this.light.color.copy(c).lerp(new THREE.Color(1, 1, 1), 0.3);
-    this.baseStrip.copy(c).multiplyScalar(0.7);
+    // hull light lines stay the ship's own cold blue, only faintly tinted by the drive
+    this.baseStrip.set(0.3, 1.05, 2.1).lerp(c, 0.15);
     for (const t of this.parts.turbines) t.uniforms.uColor.value.copy(c).lerp(new THREE.Color(1, 1, 1), 0.25).multiplyScalar(1.4);
     this.baseNozzle.copy(c).lerp(new THREE.Color(1, 1, 1), 0.3).multiplyScalar(1.5);
   }

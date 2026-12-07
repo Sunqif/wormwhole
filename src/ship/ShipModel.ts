@@ -188,6 +188,128 @@ function facetLoft(keys: LoftKey[], section: (w: number, t: number, b: number) =
   return merged;
 }
 
+/**
+ * Sweeps a tapering superellipse cross-section along a smooth 3D curve: blades, ribs, rims.
+ * size(u) gives [half-width along the side axis, half-height along the up axis]; exp < 2 makes
+ * knife-edged lens sections, exp > 2 boxy ones.
+ */
+function sweep(pts: THREE.Vector3[], size: (u: number) => [number, number], up: THREE.Vector3, segs: number, radial: number, exp = 2, closed = false): THREE.BufferGeometry {
+  const curve = new THREE.CatmullRomCurve3(pts, closed, 'centripetal');
+  const rings = closed ? segs : segs + 1;
+  const pos: number[] = [];
+  const S = new THREE.Vector3();
+  const U = new THREE.Vector3();
+  const centers: THREE.Vector3[] = [];
+  for (let i = 0; i < rings; i++) {
+    const u = i / segs;
+    const P = curve.getPointAt(u);
+    const T = curve.getTangentAt(u);
+    S.crossVectors(T, up);
+    if (S.lengthSq() < 1e-8) S.set(1, 0, 0);
+    S.normalize();
+    U.crossVectors(S, T).normalize();
+    const [w, h] = size(u);
+    centers.push(P);
+    for (let j = 0; j < radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      const x = Math.sign(c) * Math.pow(Math.abs(c), 2 / exp) * Math.max(1e-4, w);
+      const y = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / exp) * Math.max(1e-4, h);
+      pos.push(P.x + S.x * x + U.x * y, P.y + S.y * x + U.y * y, P.z + S.z * x + U.z * y);
+    }
+  }
+  const idx: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const i2 = (i + 1) % rings;
+    for (let j = 0; j < radial; j++) {
+      const j2 = (j + 1) % radial;
+      const a = i * radial + j, b = i * radial + j2, c = i2 * radial + j, d = i2 * radial + j2;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  // make the winding face outward
+  const m = Math.floor(segs / 2) * radial;
+  const v = (k: number) => new THREE.Vector3(pos[k * 3], pos[k * 3 + 1], pos[k * 3 + 2]);
+  const A = v(m), B = v(m + 1), C = v(m + radial);
+  const n = B.clone().sub(A).cross(C.clone().sub(A));
+  if (n.dot(A.clone().sub(centers[Math.floor(segs / 2)])) < 0) {
+    for (let k = 0; k < idx.length; k += 3) {
+      const t = idx[k + 1];
+      idx[k + 1] = idx[k + 2];
+      idx[k + 2] = t;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Adds fine procedural surface detail to a hull material: 'etch' gives the white armour a subtle
+ * hammered, micro-machined finish; 'weave' gives the dark structure a woven composite look with
+ * faint blue light caught in its grooves. Fades out with distance so it never shimmers.
+ */
+function addDetail(mat: THREE.MeshPhysicalMaterial, kind: 'etch' | 'weave', amp: number): void {
+  mat.customProgramCacheKey = () => `ship-detail-${kind}`;
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vDetP;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDetP = position;');
+    const fn =
+      kind === 'etch'
+        ? `float detailH(vec3 p) { return dn(p * 6.0) * 0.6 + dn(p * 17.0) * 0.4; }`
+        : `float detailH(vec3 p) {
+             vec3 q = p * 30.0;
+             float w = abs(sin(q.x + q.z)) * abs(sin(q.y - q.z * 0.7 + q.x * 0.3));
+             return mix(w, dn(p * 14.0), 0.35);
+           }`;
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vDetP;
+        float dh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+        float dn(vec3 p) {
+          vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(dh(i), dh(i + vec3(1,0,0)), f.x), mix(dh(i + vec3(0,1,0)), dh(i + vec3(1,1,0)), f.x), f.y),
+                     mix(mix(dh(i + vec3(0,0,1)), dh(i + vec3(1,0,1)), f.x), mix(dh(i + vec3(0,1,1)), dh(i + vec3(1,1,1)), f.x), f.y), f.z);
+        }
+        ${fn}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float dFade = 1.0 - smoothstep(14.0, 48.0, length(vViewPosition));
+        float dH = detailH(vDetP);
+        diffuseColor.rgb *= mix(1.0, ${kind === 'etch' ? '0.9 + 0.18 * dH' : '0.7 + 0.6 * dH'}, dFade);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec2 dHd = vec2(dFdx(dH), dFdy(dH)) * ${amp.toFixed(3)} * dFade;
+          vec3 sx = dFdx(-vViewPosition);
+          vec3 sy = dFdy(-vViewPosition);
+          vec3 r1 = cross(sy, normal);
+          vec3 r2 = cross(normal, sx);
+          float det = dot(sx, r1) * faceDirection;
+          vec3 grad = sign(det) * (dHd.x * r1 + dHd.y * r2);
+          normal = normalize(abs(det) * normal - grad);
+        }`,
+      );
+    if (kind === 'weave') {
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += vec3(0.03, 0.12, 0.26) * pow(1.0 - dH, 5.0) * dFade;`,
+      );
+    }
+  };
+}
+
 /** Fuselage section: smooth crowned deck, hard shoulder, flat flank to a knife chine, bevelled belly. */
 function hullSection(w: number, t: number, b: number): Section {
   const p: [number, number][] = [];
@@ -271,8 +393,8 @@ export function buildShipModel(): ShipModelParts {
     roughness: 0.03,
     clearcoat: 1,
     clearcoatRoughness: 0.01,
-    emissive: new THREE.Color(0x06263a),
-    emissiveIntensity: 0.6,
+    emissive: new THREE.Color(0x0b3d6e),
+    emissiveIntensity: 0.75,
     envMapIntensity: 2.4,
     iridescence: 0.8,
     iridescenceIOR: 1.5,
@@ -282,6 +404,9 @@ export function buildShipModel(): ShipModelParts {
   const stripMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 0.9, 1.6) });
   const nozzleGlowMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 3.5, 6.0), side: THREE.DoubleSide });
   disposables.push(hull, dark, graphite, nozzleMetal, glass, intakeDark, stripMaterial, nozzleGlowMaterial);
+  addDetail(hull, 'etch', 0.03);
+  addDetail(graphite, 'weave', 0.035);
+  addDetail(dark, 'weave', 0.035);
 
   const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = root, pos?: [number, number, number]): THREE.Mesh => {
     const m = new THREE.Mesh(geo, mat);
@@ -312,6 +437,13 @@ export function buildShipModel(): ShipModelParts {
     return m;
   };
   /** A glowing line along a curve. */
+  const up = new THREE.Vector3(0, 1, 0);
+  /** A swept blade or rib. */
+  const blade = (parent: THREE.Object3D, pts: THREE.Vector3[], size: (u: number) => [number, number], mat: THREE.Material, axis = up, exp = 1.35, segs = 64) =>
+    mesh(sweep(pts, size, axis, segs, 16, exp), mat, parent);
+  /** A glowing line that follows a curve and thins toward its end. */
+  const glowLine = (parent: THREE.Object3D, pts: THREE.Vector3[], r: number, taper = 0) =>
+    mesh(sweep(pts, (u) => [r * (1 - taper * u), r * (1 - taper * u)], up, 48, 6, 2), stripMaterial, parent);
   const seam = (pts: THREE.Vector3[], r: number) => {
     mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 120, r, 5, false), stripMaterial);
   };
@@ -352,6 +484,16 @@ export function buildShipModel(): ShipModelParts {
       pts.push(new THREE.Vector3(side * (h.w + 0.01), 0.02 * h.t, z));
     }
     seam(pts, 0.022);
+    // light dashes on the lower bevel, like a jaw line
+    for (const [za, zb] of [[-7.0, -6.25], [-5.95, -4.5], [-3.6, 5.6]]) {
+      const d: THREE.Vector3[] = [];
+      for (let k = 0; k <= 12; k++) {
+        const z = za + ((zb - za) * k) / 12;
+        const h = fuseAt(z);
+        d.push(new THREE.Vector3(side * (0.9 * h.w + 0.012), -0.31 * h.b, z));
+      }
+      glowLine(root, d, 0.02);
+    }
   }
 
   // ---------------------------------------------------------------- canopy (smooth teardrop, flush in the deck)
@@ -360,6 +502,40 @@ export function buildShipModel(): ShipModelParts {
   // graphite frame skirt under the glass
   const frame = lathe([[0.0, -5.55], [0.26, -5.05], [0.48, -4.2], [0.53, -3.3], [0.52, -2.4], [0.42, -1.6], [0.2, -1.05], [0.0, -0.85]], 48, 1, 0.42);
   mesh(frame, graphite, root, [0, fuseAt(-3.3).t - 0.11, 0]);
+  {
+    // raised white rim around the canopy, with a thin line of light where it meets the glass
+    const prof: [number, number][] = [[0.0, -5.62], [0.27, -5.1], [0.5, -4.2], [0.55, -3.3], [0.54, -2.4], [0.44, -1.6], [0.22, -1.02], [0.0, -0.8]];
+    const rAt = (z: number) => {
+      for (let i = 0; i < prof.length - 1; i++) {
+        const [r0, z0] = prof[i];
+        const [r1, z1] = prof[i + 1];
+        if (z <= z1) return r0 + ((r1 - r0) * (z - z0)) / (z1 - z0);
+      }
+      return 0;
+    };
+    const deckY = (x: number, z: number) => {
+      const h = fuseAt(z);
+      const a = Math.min(1, Math.abs(x) / (0.58 * h.w));
+      return h.t * (1 - 0.26 * a * a);
+    };
+    const loop = (grow: number, lift: number) => {
+      const pts: THREE.Vector3[] = [];
+      const N = 22;
+      for (let i = 0; i <= N; i++) {
+        const z = -5.62 + (4.82 * i) / N;
+        const x = rAt(z) + grow;
+        pts.push(new THREE.Vector3(x, deckY(x, z) + lift, z));
+      }
+      for (let i = N - 1; i >= 1; i--) {
+        const z = -5.62 + (4.82 * i) / N;
+        const x = -(rAt(z) + grow);
+        pts.push(new THREE.Vector3(x, deckY(x, z) + lift, z));
+      }
+      return pts;
+    };
+    mesh(sweep(loop(0.04, 0.0), () => [0.075, 0.06], up, 160, 10, 2.4, true), hull);
+    mesh(sweep(loop(-0.03, 0.045), () => [0.014, 0.014], up, 160, 6, 2, true), stripMaterial);
+  }
 
   // ---------------------------------------------------------------- dorsal spine (raised armour block behind the canopy)
   const SPINE: LoftKey[] = [
@@ -371,6 +547,10 @@ export function buildShipModel(): ShipModelParts {
     { z: 6.4, w: 0.34, t: 0.12, b: 0.2 },
   ];
   mesh(facetLoft(SPINE, spineSection, 60, true), graphite, root, [0, 0.7, 0]);
+  // sensor dome on the spine
+  const dome = new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI / 2);
+  dome.scale(0.2, 0.11, 0.55);
+  mesh(dome, glass, root, [0, 0.86, 0.9]);
   for (const side of [1, -1] as const) {
     bar(root, new THREE.Vector3(side * 0.31, 0.905, 1.0), new THREE.Vector3(side * 0.3, 0.905, 6.1), 0.03);
   }
@@ -484,6 +664,13 @@ export function buildShipModel(): ShipModelParts {
   ];
   for (const side of [1, -1] as const) {
     mesh(facetLoft(POD, podSection, 70, true), hull, root, [NX * side, NY, 0]);
+    // graphite nose cone with a ring of light behind it
+    const cap = facetLoft(POD.slice(0, 3), podSection, 20, false);
+    cap.scale(1.015, 1.015, 1);
+    mesh(cap, graphite, root, [NX * side, NY, -0.005]);
+    const nr = new THREE.TorusGeometry(0.62, 0.022, 4, 12);
+    nr.rotateZ(Math.PI / 12);
+    mesh(nr, stripMaterial, root, [NX * side, NY, -0.75]);
     // graphite armour band and glowing power rings
     mesh(facet(lathe([[0.86, 3.3], [0.88, 3.4], [0.88, 4.3], [0.86, 4.4]], 12)), graphite, root, [NX * side, NY, 0]);
     for (const z of [3.55, 4.15]) {
@@ -536,13 +723,24 @@ export function buildShipModel(): ShipModelParts {
     mesh(plate(X([[0.8, 2.45], [2.6, 2.15], [2.65, 2.55], [0.8, 2.85]]), 0.06, 0.015), graphite, wp, [0, 0.0, 0]);
     // glowing leading edge
     bar(wp, new THREE.Vector3(0.62 * s, 0.05, -1.36), new THREE.Vector3(3.95 * s, 0.05, 0.96), 0.045);
-    // wingtip weapon pod: faceted, with an energy ring
-    mesh(facet(lathe([[0.0, -2.2], [0.08, -1.9], [0.17, -1.2], [0.2, 0.2], [0.2, 1.9], [0.14, 2.4], [0.0, 2.5]], 8, 1, 0.85)), graphite, wp, [4.45 * s, 0, 0.5]);
-    const pr = new THREE.TorusGeometry(0.205, 0.014, 4, 8);
-    pr.rotateZ(Math.PI / 8);
-    mesh(pr, stripMaterial, wp, [4.45 * s, 0, 0.1]);
-    hardpoint(`wingtip-${s > 0 ? 'R' : 'L'}`, 'pylon', wp, 4.45 * s, 0, -1.8);
-    makeNav(wp, [4.45 * s, 0, 3.05], s > 0 ? new THREE.Color(0.2, 6, 0.6) : new THREE.Color(6, 0.3, 0.2), 0, 1.6, false);
+    // scythe blade sweeping back from the wingtip
+    const sc = [
+      new THREE.Vector3(3.55 * s, 0.03, 0.55),
+      new THREE.Vector3(4.3 * s, 0.03, 1.6),
+      new THREE.Vector3(4.8 * s, 0.01, 3.0),
+      new THREE.Vector3(4.85 * s, 0.04, 4.3),
+      new THREE.Vector3(4.5 * s, 0.1, 5.5),
+    ];
+    blade(wp, sc, (u) => [0.34 * Math.pow(1 - u, 0.75) + 0.003, 0.075 * (1 - u) + 0.003], hull);
+    glowLine(wp, sc.slice(0, 4).map((p) => p.clone().add(new THREE.Vector3(0, 0.07, 0))), 0.016, 0.7);
+    // forward lance: a slim graphite blade carrying the wingtip weapon mount
+    const ln = [new THREE.Vector3(3.9 * s, 0, 1.1), new THREE.Vector3(4.35 * s, 0, -0.3), new THREE.Vector3(4.5 * s, 0, -2.0)];
+    blade(wp, ln, (u) => [0.13 * (1 - u * 0.85), 0.1 * (1 - u * 0.85)], graphite, up, 2.2, 32);
+    const lr = new THREE.TorusGeometry(0.13, 0.014, 4, 8);
+    lr.rotateZ(Math.PI / 8);
+    mesh(lr, stripMaterial, wp, [4.43 * s, 0, -1.2]);
+    hardpoint(`wingtip-${s > 0 ? 'R' : 'L'}`, 'pylon', wp, 4.5 * s, 0, -2.05);
+    makeNav(wp, [4.5 * s, 0.1, 5.45], s > 0 ? new THREE.Color(0.2, 6, 0.6) : new THREE.Color(6, 0.3, 0.2), 0, 1.6, false);
     // under-wing hardpoints
     for (const x of [1.4, 2.8]) {
       mesh(facet(new THREE.BoxGeometry(0.12, 0.14, 1.1)), dark, wp, [x * s, -0.17, 0.9 + x * 0.25]);
@@ -556,8 +754,9 @@ export function buildShipModel(): ShipModelParts {
     const h = fuseAt(-4.4);
     const cp = pivot(root, (h.w - 0.05) * side, 0.0, -4.4);
     canards.push({ pivot: cp, side });
-    mesh(plate([[0.0, -0.45], [1.15, 0.25], [1.25, 0.55], [0.0, 0.55]].map(([x, z]) => [x * side, z] as [number, number]), 0.06, 0.02), hull, cp);
-    bar(cp, new THREE.Vector3(0.05 * side, 0, -0.43), new THREE.Vector3(1.15 * side, 0, 0.23), 0.03);
+    const fang = [new THREE.Vector3(-0.1 * side, 0, -0.5), new THREE.Vector3(0.55 * side, 0, -0.15), new THREE.Vector3(1.1 * side, -0.02, 0.45), new THREE.Vector3(1.4 * side, 0.0, 1.35)];
+    blade(cp, fang, (u) => [0.24 * Math.pow(1 - u, 0.7) + 0.003, 0.05 * (1 - u) + 0.003], hull, up, 1.35, 40);
+    glowLine(cp, fang.slice(0, 3).map((p) => p.clone().add(new THREE.Vector3(0, 0.045, 0))), 0.013, 0.6);
   }
 
   // ---------------------------------------------------------------- canted fins on the nacelles
@@ -565,11 +764,30 @@ export function buildShipModel(): ShipModelParts {
   for (const side of [1, -1] as const) {
     const fp = pivot(root, NX * side, NY + 0.7, 3.6);
     fins.push({ pivot: fp, side });
-    const g = plate([[0.0, -0.7], [1.5, 1.2], [1.6, 1.75], [1.1, 1.8], [0.0, 2.2]], 0.07, 0.02);
-    g.rotateZ(Math.PI / 2);
-    mesh(g, graphite, fp);
-    bar(fp, new THREE.Vector3(0, 0.08, -0.62), new THREE.Vector3(0, 1.52, 1.18), 0.04);
-    makeNav(fp, [0, 1.62, 1.8], new THREE.Color(8, 8, 8), side > 0 ? 0.3 : 0.9, 1.2, true);
+    const dorsal = [
+      new THREE.Vector3(0, -0.1, -1.1),
+      new THREE.Vector3(0, 0.3, 0.2),
+      new THREE.Vector3(0.04 * side, 0.92, 1.4),
+      new THREE.Vector3(0.08 * side, 1.42, 2.6),
+      new THREE.Vector3(0.04 * side, 1.58, 3.55),
+    ];
+    blade(fp, dorsal, (u) => [0.07 * (1 - u) + 0.003, 0.42 * Math.pow(1 - u, 0.8) + 0.003], hull, up, 1.35, 56);
+    for (const o of [1, -1]) {
+      glowLine(fp, dorsal.slice(0, 4).map((p, i) => p.clone().add(new THREE.Vector3(o * (0.066 - i * 0.012), 0.05, 0))), 0.012, 0.6);
+    }
+    makeNav(fp, [0.04 * side, 1.6, 3.55], new THREE.Color(8, 8, 8), side > 0 ? 0.3 : 0.9, 1.2, true);
+    // ventral scythe under the nacelle (cants outward too: listed with the opposite side)
+    const vp = pivot(root, NX * side, NY - 0.66, 3.0);
+    fins.push({ pivot: vp, side: (-side) as 1 | -1 });
+    const ventral = [
+      new THREE.Vector3(0, 0.1, -0.9),
+      new THREE.Vector3(0, -0.22, 0.5),
+      new THREE.Vector3(0.04 * side, -0.68, 2.0),
+      new THREE.Vector3(0.06 * side, -0.94, 3.3),
+      new THREE.Vector3(0.03 * side, -0.96, 4.25),
+    ];
+    blade(vp, ventral, (u) => [0.06 * (1 - u) + 0.003, 0.32 * Math.pow(1 - u, 0.8) + 0.003], hull, up, 1.35, 48);
+    glowLine(vp, ventral.slice(0, 4).map((p) => p.clone().add(new THREE.Vector3(0.062 * side, -0.04, 0))), 0.011, 0.6);
   }
 
   const vents: ShipMorphRig['vents'] = [];
