@@ -50,7 +50,7 @@ export class FlightInstruments {
     if (s.alpha <= 0.01) return;
     c.globalAlpha = s.alpha;
     c.lineWidth = 1;
-    c.font = '11px "Share Tech Mono", Consolas, monospace';
+    c.font = '11px "Share Tech Mono", "Smiley Sans", Consolas, monospace';
     c.textBaseline = 'middle';
     const cx = this.w / 2;
     const cy = this.h / 2;
@@ -208,12 +208,12 @@ export class FlightInstruments {
       const tx = cx + side * (R + 34);
       c.textAlign = side < 0 ? 'right' : 'left';
       c.fillStyle = MAIN + '0.5)';
-      c.font = '10px "Share Tech Mono", Consolas, monospace';
+      c.font = '10px "Share Tech Mono", "Smiley Sans", Consolas, monospace';
       c.fillText(label, tx, cy - 26);
       c.fillStyle = 'rgba(255,255,255,0.95)';
-      c.font = '600 24px "Rajdhani", "Segoe UI", sans-serif';
+      c.font = '600 24px "Rajdhani", "Smiley Sans", "Segoe UI", sans-serif';
       c.fillText(big, tx, cy);
-      c.font = '10px "Share Tech Mono", Consolas, monospace';
+      c.font = '10px "Share Tech Mono", "Smiley Sans", Consolas, monospace';
       c.fillStyle = ACC + '0.85)';
       c.fillText(sub, tx, cy + 22);
       // box around big number
@@ -221,7 +221,7 @@ export class FlightInstruments {
       const bw = 78;
       const x0 = side < 0 ? tx - bw : tx - 8;
       c.strokeRect(x0 + (side < 0 ? 8 : 0), cy - 14, bw, 28);
-      c.font = '11px "Share Tech Mono", Consolas, monospace';
+      c.font = '11px "Share Tech Mono", "Smiley Sans", Consolas, monospace';
     };
     const spd = s.warp > 0.5 ? s.speed / 300 : s.speed;
     drawArc(-1, Math.min(1, s.speed / 1200), '速度 SPEED', s.warp > 0.5 ? spd.toFixed(1) : String(Math.round(spd)).padStart(4, '0'), s.warp > 0.5 ? '× c · WARP' : 'KM/S');

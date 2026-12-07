@@ -13,6 +13,8 @@ export type UniverseId = 'origin' | 'destination';
 export interface UniverseDefinition {
   id: UniverseId;
   name: string;
+  /** Chinese name. */
+  nameZh: string;
   sector: string;
   seed: number;
   spawn: { position: THREE.Vector3; forward: THREE.Vector3 };

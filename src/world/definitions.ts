@@ -8,6 +8,7 @@ const C = (r: number, g: number, b: number) => new THREE.Color(r, g, b);
 export const ORIGIN: UniverseDefinition = {
   id: 'origin',
   name: 'KEPLER DEEP FIELD',
+  nameZh: '开普勒深空',
   sector: 'SECTOR KX-7',
   seed: 1337,
   spawn: { position: V(0, 0, 0), forward: V(0, 0, -1) },
@@ -78,6 +79,7 @@ export const ORIGIN: UniverseDefinition = {
 export const DESTINATION: UniverseDefinition = {
   id: 'destination',
   name: 'ELYSIUM CLUSTER',
+  nameZh: '极乐星团',
   sector: 'UNCHARTED · EL-0',
   seed: 9001,
   spawn: { position: V(0, 0, -60), forward: V(0, 0, -1) },

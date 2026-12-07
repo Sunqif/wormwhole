@@ -15,9 +15,10 @@
   --line: rgba(var(--accent-rgb), 0.28);
   --text: #d8ecf7;
   --dim: rgba(190, 220, 240, 0.55);
-  --font-display: 'Orbitron', 'Rajdhani', sans-serif;
-  --font-ui: 'Rajdhani', 'Segoe UI', sans-serif;
-  --font-mono: 'Share Tech Mono', 'Consolas', monospace;
+  --font-zh: 'Smiley Sans';
+  --font-display: 'Orbitron', 'Rajdhani', 'Smiley Sans', sans-serif;
+  --font-ui: 'Rajdhani', 'Smiley Sans', 'Segoe UI', sans-serif;
+  --font-mono: 'Share Tech Mono', 'Smiley Sans', 'Consolas', monospace;
 }
 
 * { box-sizing: border-box; }
@@ -285,7 +286,7 @@ canvas.instruments { position: fixed; inset: 0; pointer-events: none; z-index: 9
   --text: #dbe8f2;
   --dim: rgba(200, 220, 236, 0.5);
   --line: rgba(200, 225, 245, 0.16);
-  --font-display: 'Rajdhani', 'Segoe UI', sans-serif;
+  --font-display: 'Rajdhani', 'Smiley Sans', 'Segoe UI', sans-serif;
 }
 .panel {
   background: linear-gradient(90deg, rgba(4, 9, 16, 0.32), rgba(4, 9, 16, 0));
@@ -357,3 +358,39 @@ canvas.instruments { position: fixed; inset: 0; pointer-events: none; z-index: 9
 .controls-grid { font-size: 13px; }
 .controls-grid kbd { border: none; padding: 0; font-size: 11.5px; }
 .overlay { background: radial-gradient(ellipse at center, rgba(2, 5, 10, 0.2), rgba(1, 2, 5, 0.82)); }
+
+/* ---- Chinese typography (Smiley Sans / 得意黑) ------------------------------------------- */
+.zh { font-family: var(--font-zh), var(--font-ui); font-style: normal; font-weight: 400; letter-spacing: 0.16em; }
+.en { font-size: 0.78em; opacity: 0.62; letter-spacing: 0.22em; margin-left: 0.7em; }
+.btn .zh { font-size: 13px; letter-spacing: 0.2em; }
+.btn .en { font-size: 9px; }
+.btn.big .zh { font-size: 15px; letter-spacing: 0.3em; }
+.label .zh { font-size: 11px; letter-spacing: 0.2em; color: var(--text); opacity: 0.8; }
+.label .en { margin-left: 0.6em; }
+.brand-zh { margin-top: 3px; font-family: var(--font-zh); font-size: 13px; letter-spacing: 0.5em; color: var(--accent); opacity: 0.85; }
+.phase-name .zh { font-size: 15px; letter-spacing: 0.24em; }
+.phase-name .en { font-size: 10px; }
+.title-card .tc-zh { margin-top: 10px; font-family: var(--font-zh); font-size: 44px; letter-spacing: 0.42em; padding-left: 0.42em; color: #fff; text-shadow: 0 0 26px rgba(var(--accent-rgb), 0.45); }
+.title-card .tc-zh:empty { display: none; }
+.title-card .tc-title { font-size: 15px !important; letter-spacing: 0.6em !important; margin-top: 6px; opacity: 0.75; }
+.title-card .tc-sub .zh { font-size: 15px; letter-spacing: 0.24em; color: var(--text); opacity: 0.85; }
+.title-card .tc-sub .en { display: block; margin: 5px 0 0; font-size: 11px; }
+.mega-zh { margin-top: -2px; font-family: var(--font-zh); font-size: clamp(22px, 3.2vw, 40px); letter-spacing: 1.1em; padding-left: 1.1em; color: var(--accent); text-shadow: 0 0 30px rgba(var(--accent-rgb), 0.4); }
+.kicker .zh { display: block; margin-bottom: 6px; font-size: 14px; letter-spacing: 0.5em; color: #fff; opacity: 0.85; }
+.kicker .en { margin: 0; font-size: 1em; }
+.tagline .zh { display: block; font-size: 20px; letter-spacing: 0.4em; color: var(--text); }
+.tagline .en { display: block; margin: 6px 0 0; font-size: 13px; }
+.controls-grid .zh { font-size: 14px; letter-spacing: 0.12em; color: var(--text); opacity: 0.8; }
+.controls-grid .en { font-size: 11px; }
+.hud-hints .zh { letter-spacing: 0.12em; }
+.alert .zh, .toast .zh, .prompt .zh { font-size: 14px; letter-spacing: 0.24em; color: #fff; }
+.alert .en, .toast .en, .prompt .en { font-size: 10px; }
+.alert.info .zh { color: var(--accent); }
+.warp-status .zh { font-size: 12px; letter-spacing: 0.18em; }
+.warp-status .en { font-size: 9px; }
+.director h3 .zh { font-size: 16px; letter-spacing: 0.3em; }
+.director .ctrl .label .zh { font-size: 12px; }
+.big-dist small .zh { font-size: 12px; }
+.controls-grid > div { white-space: nowrap; }
+.controls-grid .en { display: none; }
+.director .actions .btn .en { display: block; margin: 3px 0 0; }

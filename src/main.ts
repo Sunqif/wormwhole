@@ -1,5 +1,8 @@
 import './styles/main.css';
 import { App } from './App';
+import { loadChineseFont } from './ui/fonts';
+
+loadChineseFont();
 
 const app = new App();
 app.init(document.getElementById('app')!);

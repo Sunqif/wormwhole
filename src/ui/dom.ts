@@ -23,6 +23,14 @@ export function setText(node: HTMLElement, text: string): void {
   if (node.textContent !== text) node.textContent = text;
 }
 
+/** Sets inner HTML only when it changed (internal, trusted markup only). */
+export function setHtml(node: HTMLElement, html: string): void {
+  if (node.dataset.html !== html) {
+    node.dataset.html = html;
+    node.innerHTML = html;
+  }
+}
+
 export function setWidth(node: HTMLElement, pct: number): void {
   const v = `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`;
   if (node.style.width !== v) node.style.width = v;

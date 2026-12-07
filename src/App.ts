@@ -12,6 +12,7 @@ import { WarpStreaks } from './wormhole/WarpStreaks';
 import { PostFX } from './post/PostFX';
 import { WarpSequence, lookQuat, APPROACH_DISTANCE, type SequenceHost } from './sequence/WarpSequence';
 import { Phase, PHASE_LABELS } from './sequence/PhaseTimeline';
+import { bi } from './ui/fonts';
 import { AudioEngine } from './audio/AudioEngine';
 import { HUD } from './ui/HUD';
 import { FlightInstruments } from './ui/FlightInstruments';
@@ -86,24 +87,24 @@ export class App implements SequenceHost {
       await nextFrame();
     };
     try {
-      await step(0.05, 'INITIALISING RENDERER');
+      await step(0.05, bi('初始化渲染器', 'INITIALISING RENDERER'));
       this.engine = new Engine(container);
       if (!this.engine.renderer.capabilities.isWebGL2) throw new Error('WebGL 2 is required.');
       this.pmrem = new THREE.PMREMGenerator(this.engine.renderer);
       this.input = new Input(this.engine.canvas);
       this.rig = new CameraRig(this.engine.camera);
 
-      await step(0.15, 'GENERATING ORIGIN UNIVERSE');
+      await step(0.15, bi('生成起点宇宙', 'GENERATING ORIGIN UNIVERSE'));
       this.origin = new Universe(ORIGIN);
-      await step(0.3, 'GENERATING DESTINATION UNIVERSE');
+      await step(0.3, bi('生成目标宇宙', 'GENERATING DESTINATION UNIVERSE'));
       this.destination = new Universe(DESTINATION);
-      await step(0.45, 'CAPTURING SKY PROBES');
+      await step(0.45, bi('采集星空探针', 'CAPTURING SKY PROBES'));
       this.origin.setNebulaDensity(this.settings.nebulaDensity);
       this.destination.setNebulaDensity(this.settings.nebulaDensity);
       this.origin.capture(this.engine.renderer, this.pmrem);
       this.destination.capture(this.engine.renderer, this.pmrem);
 
-      await step(0.58, 'ASSEMBLING SPACECRAFT');
+      await step(0.58, bi('组装飞船', 'ASSEMBLING SPACECRAFT'));
       this.ship = new Ship();
       this.ship.setEngineColor(new THREE.Color(0.45, 0.75, 1.0));
       this.wormhole = new Wormhole();
@@ -118,7 +119,7 @@ export class App implements SequenceHost {
         this.fg.add(l);
       }
 
-      await step(0.7, 'CALIBRATING LENS');
+      await step(0.7, bi('校准引力透镜', 'CALIBRATING LENS'));
       this.post = new PostFX(this.engine.renderer, this.origin.bgScene, this.fg, this.engine.camera);
       this.engine.onResize((w, h, pr) => {
         this.post.setSize(w, h, pr);
@@ -132,9 +133,9 @@ export class App implements SequenceHost {
       this.engine.resize();
       this.resetScene();
 
-      await step(0.82, 'COMPILING SHADERS');
+      await step(0.82, bi('编译着色器', 'COMPILING SHADERS'));
       await this.precompile();
-      await step(1, 'SYSTEMS ONLINE');
+      await step(1, bi('系统就绪', 'SYSTEMS ONLINE'));
       this.startScreen.ready();
       this.state = 'menu';
       this.engine.start((f) => this.frame(f));
@@ -183,7 +184,7 @@ export class App implements SequenceHost {
       startAudio();
       this.startScreen.hide();
       this.state = 'playing';
-      this.hud.showTitle('A', PHASE_LABELS[Phase.Cruise].title, 'Free flight · locate the anomaly', 4);
+      this.hud.showTitle('A', PHASE_LABELS[Phase.Cruise].title, 'Free flight · locate the anomaly', 4, PHASE_LABELS[Phase.Cruise].zh, '自由飞行 · 寻找异常信号');
       this.input.requestPointerLock();
     });
     this.startScreen.btnDemo.addEventListener('click', () => {
@@ -310,28 +311,28 @@ export class App implements SequenceHost {
     const u = this.active.def;
     switch (phase) {
       case Phase.Cruise:
-        this.hud.showTitle(L.letter, L.title, `${u.name} · ${u.sector}`, 4.5);
+        this.hud.showTitle(L.letter, L.title, `${u.name} · ${u.sector}`, 4.5, L.zh, u.nameZh);
         break;
       case Phase.Discovery:
-        this.hud.showTitle(L.letter, L.title, L.subtitle, 4);
-        this.hud.showAlert('GRAVITATIONAL ANOMALY DETECTED · 侦测到引力异常', 4);
+        this.hud.showTitle(L.letter, L.title, L.subtitle, 4, L.zh, L.zhSub);
+        this.hud.showAlert(bi('侦测到引力异常', 'GRAVITATIONAL ANOMALY DETECTED'), 4);
         this.audio.alert();
         break;
       case Phase.Charge:
-        this.hud.showTitle(L.letter, L.title, L.subtitle, 3.5);
+        this.hud.showTitle(L.letter, L.title, L.subtitle, 3.5, L.zh, L.zhSub);
         this.audio.startCharge();
         break;
       case Phase.Opening:
-        this.hud.showTitle(L.letter, L.title, L.subtitle, 3);
+        this.hud.showTitle(L.letter, L.title, L.subtitle, 3, L.zh, L.zhSub);
         this.audio.wormholeOpen();
         this.energy = Math.max(0, this.energy - 60);
         break;
       case Phase.Tunnel:
-        this.hud.showTitle(L.letter, L.title, L.subtitle, 3.5);
+        this.hud.showTitle(L.letter, L.title, L.subtitle, 3.5, L.zh, L.zhSub);
         this.audio.startTunnel();
         break;
       case Phase.Arrival:
-        this.hud.showTitle(L.letter, `${this.active.def.name}`, `${L.title} · ${this.active.def.sector}`, 6);
+        this.hud.showTitle(L.letter, `${this.active.def.name}`, `${L.title} · ${this.active.def.sector}`, 6, this.active.def.nameZh, L.zhSub);
         this.audio.arrival();
         this.discovered = true;
         break;
@@ -344,7 +345,7 @@ export class App implements SequenceHost {
     this.hud.setDemoActive(false);
     this.flight.adoptVelocity(this.ship);
     this.rig.posLambda = 6;
-    this.hud.toast(wasDemo ? 'DEMO COMPLETE · YOU HAVE CONTROL' : 'JUMP COMPLETE · YOU HAVE CONTROL', 3.5);
+    this.hud.toast(wasDemo ? bi('演示结束 · 交还操控', 'DEMO COMPLETE · YOU HAVE CONTROL') : bi('跃迁完成 · 交还操控', 'JUMP COMPLETE · YOU HAVE CONTROL'), 3.5);
     // the sky probe was taken on the transit path: re-take it from the system's usual vantage point
     this.active.capture(this.engine.renderer, this.pmrem);
     this.fg.environment = this.active.envMap;
@@ -401,7 +402,7 @@ export class App implements SequenceHost {
     this.rig.chase(this.ship);
     this.rig.snap();
     this.prevShipPos.copy(this.ship.group.position);
-    if (this.state === 'playing') this.hud.toast('SCENE RESET', 1.8);
+    if (this.state === 'playing') this.hud.toast(bi('场景已重置', 'SCENE RESET'), 1.8);
   }
 
   private startDemo(): void {
@@ -419,14 +420,14 @@ export class App implements SequenceHost {
     if (this.state !== 'playing') return;
     if (this.demo) {
       this.resetScene();
-      this.hud.toast('DEMO STOPPED', 1.8);
+      this.hud.toast(bi('演示已停止', 'DEMO STOPPED'), 1.8);
     } else this.startDemo();
   }
 
   private engageWarp(): void {
     if (this.state !== 'playing' || this.sequence.active) return;
     this.sequence.start('player');
-    this.hud.showAlert('WARP SEQUENCE INITIATED · AUTOPILOT ENGAGED', 3, 'info');
+    this.hud.showAlert(bi('跃迁程序启动 · 自动驾驶接管', 'WARP SEQUENCE INITIATED'), 3, 'info');
   }
 
   private toggleDirector(): void {
@@ -609,7 +610,7 @@ export class App implements SequenceHost {
       const push = this.tmp.copy(s.group.position).sub(this.wormhole.group.position).normalize();
       s.group.position.addScaledVector(push, (this.wormhole.radius * 2.2 - dist) * damp(3, dt));
       if (this.collisionCooldown <= 0) {
-        this.hud.showAlert('THROAT UNSTABLE · ENGAGE WARP DRIVE (SPACE)', 2.5);
+        this.hud.showAlert(bi('喉口不稳定 · 按 SPACE 启动曲速', 'THROAT UNSTABLE'), 2.5);
         this.collisionCooldown = 3;
       }
     }
@@ -626,7 +627,7 @@ export class App implements SequenceHost {
         this.rig.shake = 1.2;
         this.audio.impact(1);
         this.hud.hit();
-        this.hud.showAlert('HULL IMPACT · 船体撞击', 1.6);
+        this.hud.showAlert(bi('船体撞击', 'HULL IMPACT'), 1.6);
         this.energy = Math.max(0, this.energy - 8);
       }
     } else {
@@ -762,13 +763,15 @@ export class App implements SequenceHost {
     L.spectral = fx.spectral * kf;
     // the warp bubble sits around the nose: its front cap curves out ahead of the ship
     L.bubble = fx.bubble * kf;
-    // a patch of compressed space riding just ahead of the nose (the hull is ~14 long)
-    L.bubbleRadius = 14;
-    L.bubblePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, 15);
+    // a sheath of compressed space hugging the nose (tip 7.4 ahead of the centre) and running back
+    // along the forward hull
+    L.bubbleRadius = 10;
+    L.bubblePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, 8.4);
     // streaks give way where they cross it, so the bending shows in the sky behind
-    this.tmp.copy(L.bubblePos).project(this.engine.camera);
-    const dist = Math.max(1, this.engine.camera.position.distanceTo(L.bubblePos));
-    const ndcR = (L.bubbleRadius / dist) * this.engine.camera.projectionMatrix.elements[5];
+    this.tmp2.copy(this.ship.group.position).addScaledVector(this.ship.forward, 5);
+    this.tmp.copy(this.tmp2).project(this.engine.camera);
+    const dist = Math.max(1, this.engine.camera.position.distanceTo(this.tmp2));
+    const ndcR = (5 / dist) * this.engine.camera.projectionMatrix.elements[5];
     this.warpStreaks.setClear(Math.min(1, fx.bubble) * 0.8, this.tmp.x, this.tmp.y, ndcR);
     // a gentle lens-like swell around the vanishing point on top of it
     u.uWarpCurve.value = smoothstep(0.1, 1, this.warpFactor) * 0.18 * Math.min(1.3, k);
@@ -806,19 +809,19 @@ export class App implements SequenceHost {
     this.gForce += (1 + Math.min(acc / 98, 9) - this.gForce) * damp(4, f.dt);
 
     // warp drive status
-    let status = 'STANDBY';
+    let status = bi('待命', 'STANDBY');
     let charge = 0;
     let hot = false;
     switch (seq.phase) {
-      case Phase.Cruise: status = 'STANDBY · CRUISE'; break;
-      case Phase.Discovery: status = 'COURSE LOCKED · APPROACH'; charge = 0.05; break;
-      case Phase.Charge: status = `CHARGING · ${Math.round(s.charge * 100)}%`; charge = s.charge; hot = s.charge > 0.7; break;
-      case Phase.Opening: status = 'ENGAGED · BREACHING'; charge = 1; hot = true; break;
-      case Phase.Tunnel: status = 'IN TRANSIT'; charge = 1; hot = true; break;
-      case Phase.Arrival: status = 'COOLDOWN'; charge = Math.max(0, 1 - seq.timeline.progress); break;
+      case Phase.Cruise: status = bi('待命 · 巡航', 'STANDBY'); break;
+      case Phase.Discovery: status = bi('航向锁定 · 接近中', 'APPROACH'); charge = 0.05; break;
+      case Phase.Charge: status = bi(`充能 ${Math.round(s.charge * 100)}%`, 'CHARGING'); charge = s.charge; hot = s.charge > 0.7; break;
+      case Phase.Opening: status = bi('引擎全开 · 突破中', 'BREACHING'); charge = 1; hot = true; break;
+      case Phase.Tunnel: status = bi('光速穿越中', 'IN TRANSIT'); charge = 1; hot = true; break;
+      case Phase.Arrival: status = bi('冷却中', 'COOLDOWN'); charge = Math.max(0, 1 - seq.timeline.progress); break;
       default:
-        if (this.discovered) status = dist > APPROACH_DISTANCE ? 'READY · AUTOPILOT AVAILABLE' : 'READY · IN JUMP RANGE';
-        else status = 'STANDBY · NO TARGET';
+        if (this.discovered) status = dist > APPROACH_DISTANCE ? bi('就绪 · 可自动驾驶', 'READY') : bi('就绪 · 进入跃迁范围', 'IN RANGE');
+        else status = bi('待命 · 无目标', 'NO TARGET');
     }
 
     // project wormhole marker
@@ -862,7 +865,7 @@ export class App implements SequenceHost {
       coords: s.group.position,
       distance: dist,
       sector: this.active.def.sector,
-      universe: this.active.def.name,
+      universe: bi(this.active.def.nameZh, this.active.def.name),
       phase: seq.phase,
       freePhase: this.discovered ? Phase.Discovery : Phase.Cruise,
       journey: seq.active ? seq.timeline.journeyProgress : 0,

@@ -1,4 +1,5 @@
-import { el, corners, setText, setWidth, fmt } from './dom';
+import { el, corners, setText, setWidth, fmt, setHtml } from './dom';
+import { bi } from './fonts';
 import { PHASE_ORDER, PHASE_LABELS, Phase } from '../sequence/PhaseTimeline';
 
 export interface HudData {
@@ -58,6 +59,7 @@ export class HUD {
   private readonly countdown: HTMLElement;
   private readonly titleCard: HTMLElement;
   private readonly tcLetter: HTMLElement;
+  private readonly tcZh: HTMLElement;
   private readonly tcTitle: HTMLElement;
   private readonly tcSub: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -79,7 +81,7 @@ export class HUD {
     this.universe = el('div', { class: 'brand-sub' });
     const track = el('div', { class: 'phase-track' });
     for (const p of PHASE_ORDER) {
-      const d = el('div', { class: 'phase-dot', title: PHASE_LABELS[p].title }, [PHASE_LABELS[p].letter]);
+      const d = el('div', { class: 'phase-dot', title: `${PHASE_LABELS[p].zh} · ${PHASE_LABELS[p].title}` }, [PHASE_LABELS[p].letter]);
       this.phaseDots.push(d);
       track.append(d);
     }
@@ -89,6 +91,7 @@ export class HUD {
     const brand = el('div', { class: 'panel hud-brand' }, [
       ...corners(),
       el('div', { class: 'brand-title', html: 'PROJECT <span>WORMHOLE</span>' }),
+      el('div', { class: 'brand-zh' }, ['虫洞计划']),
       this.universe,
       this.sector,
       track,
@@ -98,10 +101,10 @@ export class HUD {
     ]);
 
     // ---- top-right controls
-    this.btnDemo = el('button', { class: 'btn primary', title: 'Play the full cinematic jump (T)' }, ['AUTO DEMO']);
-    this.btnDirector = el('button', { class: 'btn', title: 'Director mode (Tab)' }, ['DIRECTOR']);
-    this.btnMute = el('button', { class: 'btn', title: 'Mute (M)' }, ['SOUND ON']);
-    this.btnHud = el('button', { class: 'btn', title: 'Toggle HUD (H)' }, ['HUD']);
+    this.btnDemo = el('button', { class: 'btn primary', title: '播放完整跃迁演示 Play the full cinematic jump (T)', html: bi('自动演示', 'AUTO DEMO') });
+    this.btnDirector = el('button', { class: 'btn', title: '导演模式 Director mode (Tab)', html: bi('导演', 'DIRECTOR') });
+    this.btnMute = el('button', { class: 'btn', title: '静音 Mute (M)', html: bi('声音', 'SOUND') });
+    this.btnHud = el('button', { class: 'btn', title: '显示/隐藏界面 Toggle HUD (H)', html: bi('界面', 'HUD') });
     this.volume = el('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0.7', title: 'Volume' });
     this.fps = el('div', { class: 'fps' });
     this.topBar = el('div', { class: 'hud-top' }, [
@@ -125,17 +128,17 @@ export class HUD {
     this.warpStatus = el('div', { class: 'warp-status' });
     const meter = (label: string, val: HTMLElement, bar: HTMLElement | HTMLElement[], seg = false) =>
       el('div', { class: 'meter' }, [
-        el('div', { class: 'meter-head' }, [el('span', { class: 'label' }, [label]), val]),
+        el('div', { class: 'meter-head' }, [el('span', { class: 'label', html: label }), val]),
         Array.isArray(bar) ? bar[0] : el('div', { class: seg ? 'bar segmented' : 'bar' }, [bar]),
       ]);
     const left = el('div', { class: 'panel hud-side hud-left' }, [
       ...corners(),
-      el('div', { class: 'label' }, ['SPEED']),
+      el('div', { class: 'label', html: bi('速度', 'SPEED') }),
       el('div', { class: 'speed-row' }, [this.speedNum, this.speedUnit]),
-      meter('ENGINE POWER', this.engineVal, this.engineBar, true),
-      meter('ENERGY', this.energyVal, [this.energyBarWrap]),
+      meter(bi('引擎功率', 'ENGINE'), this.engineVal, this.engineBar, true),
+      meter(bi('能量', 'ENERGY'), this.energyVal, [this.energyBarWrap]),
       el('div', { class: 'divider' }),
-      el('div', { class: 'meter-head' }, [el('span', { class: 'label' }, ['WARP DRIVE']), this.warpVal]),
+      el('div', { class: 'meter-head' }, [el('span', { class: 'label', html: bi('曲速引擎', 'WARP DRIVE') }), this.warpVal]),
       el('div', { class: 'bar' }, [this.warpBar]),
       el('div', { style: 'margin-top:8px' }, [this.warpStatus]),
     ]);
@@ -147,10 +150,10 @@ export class HUD {
     this.dist = el('div', { class: 'big-dist' });
     const right = el('div', { class: 'panel hud-side hud-right' }, [
       ...corners(),
-      el('div', { class: 'label' }, ['DISTANCE · WORMHOLE']),
+      el('div', { class: 'label', html: bi('虫洞距离', 'DISTANCE') }),
       this.dist,
       el('div', { class: 'divider' }),
-      el('div', { class: 'label' }, ['COORDINATES']),
+      el('div', { class: 'label', html: bi('坐标', 'COORDINATES') }),
       el('div', { class: 'kv' }, [
         el('span', { class: 'label' }, ['X']), this.cx,
         el('span', { class: 'label' }, ['Y']), this.cy,
@@ -177,26 +180,27 @@ export class HUD {
 
     // ---- centre messages
     this.alert = el('div', { class: 'alert' });
-    this.prompt = el('div', { class: 'prompt', html: 'PRESS <kbd>SPACE</kbd> TO ENGAGE WARP DRIVE' });
+    this.prompt = el('div', { class: 'prompt', html: '<span class="zh">按 <kbd>SPACE</kbd> 启动曲速引擎</span><span class="en">ENGAGE WARP DRIVE</span>' });
     const center = el('div', { class: 'center-msg' }, [this.alert, this.prompt]);
     this.countdown = el('div', { class: 'countdown' });
     this.tcLetter = el('div', { class: 'tc-letter' });
+    this.tcZh = el('div', { class: 'tc-zh' });
     this.tcTitle = el('div', { class: 'tc-title' });
     this.tcSub = el('div', { class: 'tc-sub' });
-    this.titleCard = el('div', { class: 'title-card' }, [this.tcLetter, this.tcTitle, this.tcSub]);
+    this.titleCard = el('div', { class: 'title-card' }, [this.tcLetter, this.tcZh, this.tcTitle, this.tcSub]);
     this.toastEl = el('div', { class: 'toast' });
     this.damage = el('div', { class: 'damage' });
 
     this.hints = el('div', {
       class: 'hud-hints',
       html: [
-        '<span><kbd>W A S D</kbd>Thrust / Strafe</span>',
-        '<span><kbd>MOUSE</kbd>Steer · RMB look</span>',
-        '<span><kbd>SHIFT</kbd>Boost</span>',
-        '<span><kbd>SPACE</kbd>Warp</span>',
-        '<span><kbd>TAB</kbd>Director</span>',
-        '<span><kbd>ESC</kbd>Pause</span>',
-        '<span><kbd>R</kbd>Reset</span>',
+        '<span><kbd>W A S D</kbd><span class="zh">推进 / 平移</span></span>',
+        '<span><kbd>MOUSE</kbd><span class="zh">转向 · 右键环视</span></span>',
+        '<span><kbd>SHIFT</kbd><span class="zh">加速</span></span>',
+        '<span><kbd>SPACE</kbd><span class="zh">跃迁</span></span>',
+        '<span><kbd>TAB</kbd><span class="zh">导演</span></span>',
+        '<span><kbd>ESC</kbd><span class="zh">暂停</span></span>',
+        '<span><kbd>R</kbd><span class="zh">重置</span></span>',
       ].join(''),
     });
 
@@ -217,21 +221,22 @@ export class HUD {
   }
 
   setMuted(m: boolean): void {
-    setText(this.btnMute, m ? 'MUTED' : 'SOUND ON');
+    setHtml(this.btnMute, m ? bi('静音', 'MUTED') : bi('声音', 'SOUND'));
     this.btnMute.classList.toggle('active', m);
   }
 
   setDemoActive(on: boolean): void {
     this.btnDemo.classList.toggle('active', on);
-    setText(this.btnDemo, on ? 'STOP DEMO' : 'AUTO DEMO');
+    setHtml(this.btnDemo, on ? bi('停止演示', 'STOP DEMO') : bi('自动演示', 'AUTO DEMO'));
   }
 
   setDirectorOpen(on: boolean): void {
     this.btnDirector.classList.toggle('active', on);
   }
 
+  /** `text` may carry internal bilingual markup (see `bi`). */
   showAlert(text: string, seconds = 3.5, kind: 'warn' | 'info' = 'warn'): void {
-    setText(this.alert, text);
+    setHtml(this.alert, text);
     this.alert.classList.add('show');
     this.alert.classList.toggle('info', kind === 'info');
     this.alertTimer = seconds;
@@ -248,16 +253,17 @@ export class HUD {
     this.countdown.classList.add('tick');
   }
 
-  showTitle(letter: string, title: string, sub: string, seconds = 4): void {
+  showTitle(letter: string, title: string, sub: string, seconds = 4, zh = '', zhSub = ''): void {
     setText(this.tcLetter, letter);
+    setText(this.tcZh, zh);
     setText(this.tcTitle, title);
-    setText(this.tcSub, sub);
+    setHtml(this.tcSub, zhSub ? bi(zhSub, sub) : sub);
     this.titleCard.classList.add('show');
     this.titleTimer = seconds;
   }
 
   toast(text: string, seconds = 2.2): void {
-    setText(this.toastEl, text);
+    setHtml(this.toastEl, text);
     this.toastEl.classList.add('show');
     this.toastTimer = seconds;
   }
@@ -291,16 +297,16 @@ export class HUD {
     this.energyBarWrap.classList.toggle('warn', d.energy < 25);
     setText(this.warpVal, `${Math.round(d.warpCharge * 100)}%`);
     setWidth(this.warpBar, d.warpCharge * 100);
-    setText(this.warpStatus, d.warpStatus);
+    setHtml(this.warpStatus, d.warpStatus);
     this.warpStatus.classList.toggle('hot', d.warpHot);
 
     setText(this.cx, fmt(d.coords.x, 1));
     setText(this.cy, fmt(d.coords.y, 1));
     setText(this.cz, fmt(d.coords.z, 1));
-    if (d.inWarp) this.dist.innerHTML = `— — —<small>IN TRANSIT</small>`;
-    else this.dist.innerHTML = `${fmt(d.distance, 0)}<small>KM</small>`;
+    if (d.inWarp) setHtml(this.dist, `— — —<small><span class="zh">穿越中</span></small>`);
+    else setHtml(this.dist, `${fmt(d.distance, 0)}<small>KM</small>`);
     setText(this.sector, d.sector);
-    setText(this.universe, d.universe);
+    setHtml(this.universe, d.universe);
 
     // phase track
     const current = d.phase ?? d.freePhase;
@@ -309,8 +315,9 @@ export class HUD {
       dot.classList.toggle('active', i === ci);
       dot.classList.toggle('done', i < ci);
     });
-    setText(this.phaseName, `${PHASE_LABELS[current].letter} · ${PHASE_LABELS[current].title}`);
-    setText(this.phaseDesc, d.phase ? PHASE_LABELS[current].subtitle : current === Phase.Cruise ? 'Free flight · manual control' : 'Free flight · anomaly in sensor range');
+    const pl = PHASE_LABELS[current];
+    setHtml(this.phaseName, `${pl.letter} · ${bi(pl.zh, pl.title)}`);
+    setText(this.phaseDesc, d.phase ? pl.zhSub : current === Phase.Cruise ? '自由飞行 · 手动操控' : '自由飞行 · 异常进入传感范围');
     setWidth(this.journey, d.journey * 100);
 
     // wormhole target marker
@@ -327,7 +334,7 @@ export class HUD {
         this.targetBox.style.height = `${s}px`;
         this.targetTag.style.display = 'block';
         this.targetTag.style.top = `${s / 2 + 8}px`;
-        setText(this.targetTag, `WORMHOLE · ${fmt(d.distance, 0)} KM`);
+        setText(this.targetTag, `虫洞 WORMHOLE · ${fmt(d.distance, 0)} KM`);
         this.targetArrow.style.display = 'none';
       } else {
         this.targetBox.style.display = 'none';

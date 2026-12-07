@@ -1,4 +1,5 @@
 import { el, corners, setText } from './dom';
+import { bi } from './fonts';
 
 export interface DirectorSettings {
   wormholeHue: number;
@@ -43,6 +44,7 @@ function saveSettings(s: DirectorSettings): void {
 interface SliderDef {
   key: keyof DirectorSettings;
   label: string;
+  zh: string;
   min: number;
   max: number;
   step: number;
@@ -51,13 +53,13 @@ interface SliderDef {
 }
 
 const SLIDERS: SliderDef[] = [
-  { key: 'wormholeHue', label: 'WORMHOLE COLOUR', min: 0, max: 1, step: 0.005, format: (v) => `${Math.round(v * 360)}°`, hue: true },
-  { key: 'warpSpeed', label: 'WARP SPEED', min: 0.5, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
-  { key: 'shipSpeed', label: 'SHIP SPEED', min: 0.5, max: 3, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
-  { key: 'cameraDistance', label: 'CAMERA DISTANCE', min: 0.6, max: 2.4, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
-  { key: 'fxIntensity', label: 'FX INTENSITY', min: 0, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
-  { key: 'nebulaDensity', label: 'NEBULA DENSITY', min: 0, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
-  { key: 'renderScale', label: 'RENDER SCALE', min: 0.5, max: 1.25, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
+  { key: 'wormholeHue', label: 'WORMHOLE COLOUR', zh: '虫洞颜色', min: 0, max: 1, step: 0.005, format: (v) => `${Math.round(v * 360)}°`, hue: true },
+  { key: 'warpSpeed', label: 'WARP SPEED', zh: '跃迁节奏', min: 0.5, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
+  { key: 'shipSpeed', label: 'SHIP SPEED', zh: '飞船速度', min: 0.5, max: 3, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
+  { key: 'cameraDistance', label: 'CAMERA DISTANCE', zh: '镜头距离', min: 0.6, max: 2.4, step: 0.05, format: (v) => `${v.toFixed(2)}×` },
+  { key: 'fxIntensity', label: 'FX INTENSITY', zh: '特效强度', min: 0, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
+  { key: 'nebulaDensity', label: 'NEBULA DENSITY', zh: '星云密度', min: 0, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
+  { key: 'renderScale', label: 'RENDER SCALE', zh: '渲染精度', min: 0.5, max: 1.25, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
 ];
 
 const PRESETS: [string, number][] = [
@@ -81,8 +83,8 @@ export class Director {
     this.settings = settings;
     this.root = el('div', { class: 'panel director' }, [
       ...corners(),
-      el('h3', {}, ['DIRECTOR MODE']),
-      el('div', { class: 'hint' }, ['Live art direction. Changes apply instantly and are remembered.']),
+      el('h3', { html: bi('导演模式', 'DIRECTOR MODE') }),
+      el('div', { class: 'hint' }, ['实时调整画面，立即生效并自动保存 · Live art direction']),
     ]);
     for (const def of SLIDERS) {
       const value = el('span', { class: 'value' });
@@ -100,7 +102,7 @@ export class Director {
         saveSettings(this.settings);
         this.onChange(this.settings, def.key);
       });
-      const block = el('div', { class: 'ctrl' }, [el('div', { class: 'ctrl-head' }, [el('span', { class: 'label' }, [def.label]), value]), input]);
+      const block = el('div', { class: 'ctrl' }, [el('div', { class: 'ctrl-head' }, [el('span', { class: 'label', html: bi(def.zh, def.label) }), value]), input]);
       if (def.hue) {
         const sw = el('div', { class: 'swatches' });
         for (const [color, hue] of PRESETS) {
@@ -115,12 +117,12 @@ export class Director {
       this.refresh(def.key);
     }
     const mk = (label: string, action: 'demo' | 'warp' | 'reset' | 'defaults', primary = false) => {
-      const b = el('button', { class: primary ? 'btn primary' : 'btn' }, [label]);
+      const b = el('button', { class: primary ? 'btn primary' : 'btn', html: label });
       b.addEventListener('click', () => this.onAction(action));
       return b;
     };
     this.root.append(
-      el('div', { class: 'actions' }, [mk('AUTO DEMO', 'demo', true), mk('ENGAGE WARP', 'warp'), mk('RESET SCENE', 'reset'), mk('DEFAULTS', 'defaults')]),
+      el('div', { class: 'actions' }, [mk(bi('自动演示', 'AUTO DEMO'), 'demo', true), mk(bi('启动跃迁', 'ENGAGE WARP'), 'warp'), mk(bi('重置场景', 'RESET'), 'reset'), mk(bi('恢复默认', 'DEFAULTS'), 'defaults')]),
     );
     // Keep keyboard focus away from sliders so flight keys keep working.
     this.root.addEventListener('pointerup', () => (document.activeElement as HTMLElement | null)?.blur());

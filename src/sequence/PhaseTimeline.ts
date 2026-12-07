@@ -20,13 +20,22 @@ export const PHASE_ORDER: readonly Phase[] = [
   Phase.Arrival,
 ];
 
-export const PHASE_LABELS: Record<Phase, { letter: string; title: string; subtitle: string }> = {
-  [Phase.Cruise]: { letter: 'A', title: 'DEEP SPACE CRUISE', subtitle: 'Sublight cruise · sensors nominal' },
-  [Phase.Discovery]: { letter: 'B', title: 'ANOMALY DISCOVERY', subtitle: 'Gravitational lensing detected ahead' },
-  [Phase.Charge]: { letter: 'C', title: 'WARP PREPARATION', subtitle: 'Charging Alcubierre coils' },
-  [Phase.Opening]: { letter: 'D', title: 'THROAT OPENING', subtitle: 'Exotic matter injection · spacetime rupture' },
-  [Phase.Tunnel]: { letter: 'E', title: 'LIGHT-SPEED TRANSIT', subtitle: 'Superluminal · space compressed ahead' },
-  [Phase.Arrival]: { letter: 'F', title: 'ARRIVAL', subtitle: 'New universe · recalibrating star charts' },
+export interface PhaseLabel {
+  letter: string;
+  title: string;
+  subtitle: string;
+  /** Chinese title and subtitle. */
+  zh: string;
+  zhSub: string;
+}
+
+export const PHASE_LABELS: Record<Phase, PhaseLabel> = {
+  [Phase.Cruise]: { letter: 'A', title: 'DEEP SPACE CRUISE', subtitle: 'Sublight cruise · sensors nominal', zh: '深空巡航', zhSub: '亚光速巡航 · 传感器正常' },
+  [Phase.Discovery]: { letter: 'B', title: 'ANOMALY DISCOVERY', subtitle: 'Gravitational lensing detected ahead', zh: '发现异常', zhSub: '前方侦测到引力透镜' },
+  [Phase.Charge]: { letter: 'C', title: 'WARP PREPARATION', subtitle: 'Charging Alcubierre coils', zh: '曲速准备', zhSub: '曲速线圈充能中' },
+  [Phase.Opening]: { letter: 'D', title: 'THROAT OPENING', subtitle: 'Exotic matter injection · spacetime rupture', zh: '喉口开启', zhSub: '注入奇异物质 · 撕裂时空' },
+  [Phase.Tunnel]: { letter: 'E', title: 'LIGHT-SPEED TRANSIT', subtitle: 'Superluminal · space compressed ahead', zh: '光速穿越', zhSub: '超光速航行 · 前方空间压缩' },
+  [Phase.Arrival]: { letter: 'F', title: 'ARRIVAL', subtitle: 'New universe · recalibrating star charts', zh: '抵达', zhSub: '新的宇宙 · 星图校准中' },
 };
 
 export interface PhaseConfig {
