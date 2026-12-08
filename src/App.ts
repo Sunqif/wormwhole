@@ -11,6 +11,7 @@ import { FlightController, DriveTier, TIERS } from './ship/FlightController';
 import { Wormhole } from './wormhole/Wormhole';
 import { WarpStreaks } from './wormhole/WarpStreaks';
 import { WarpFlyby } from './world/WarpFlyby';
+import { Searchlight } from './ship/Searchlight';
 import { PostFX } from './post/PostFX';
 import { WarpSequence, lookQuat, APPROACH_DISTANCE, type SequenceHost } from './sequence/WarpSequence';
 import { Phase, PHASE_LABELS } from './sequence/PhaseTimeline';
@@ -56,6 +57,7 @@ export class App implements SequenceHost {
   private dust!: SpaceDust;
   private warpStreaks!: WarpStreaks;
   private flyby!: WarpFlyby;
+  private searchlight!: Searchlight;
   private warpFactor = 0;
   private readonly bufSize = new THREE.Vector2();
   private sequence!: WarpSequence;
@@ -127,6 +129,12 @@ export class App implements SequenceHost {
 
       await step(0.58, bi('组装飞船', 'ASSEMBLING SPACECRAFT'));
       this.ship = new Ship();
+      this.searchlight = new Searchlight();
+      {
+        // under the chin, between the nose guns
+        const gun = this.ship.group.getObjectByName('hardpoint:nose-gun-L');
+        this.searchlight.mount(gun?.parent ?? this.ship.group, 0, -0.32, -5.45);
+      }
       this.ship.setEngineColor(new THREE.Color(0.45, 0.75, 1.0));
       {
         const studio = createStudioScene();
@@ -679,6 +687,12 @@ export class App implements SequenceHost {
         case 'KeyF':
           this.selectWeapon((this.weapons.selected + 1) % WEAPONS.length);
           break;
+        case 'KeyL': {
+          const on = this.searchlight.toggle();
+          this.hud.toast(on ? '探照灯 开 SEARCHLIGHT ON' : '探照灯 关 SEARCHLIGHT OFF', 1.2);
+          this.audio.uiClick();
+          break;
+        }
         case 'KeyG': {
           const label = this.weapons.alt();
           if (label) {
@@ -750,6 +764,7 @@ export class App implements SequenceHost {
     // Ship visuals: the jump sequence flies on the blue supersonic look, free flight on the selected tier
     this.ship.drive = this.sequence.active ? 1 : this.state === 'menu' ? 0 : this.flight.tierBlend;
     this.ship.update(dt, time, this.engine.pixelRatio);
+    this.searchlight.update(dt, !this.sequence.active && this.state !== 'menu');
     this.updateSweepLights();
     this.updateWeapons(dt, time);
 
@@ -1213,6 +1228,7 @@ export class App implements SequenceHost {
     this.wormhole.dispose();
     this.dust.dispose();
     this.flyby.dispose();
+    this.searchlight.dispose();
     this.warpStreaks.dispose();
     this.pmrem.dispose();
     this.input.dispose();

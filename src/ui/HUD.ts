@@ -221,6 +221,7 @@ export class HUD {
         '<span><kbd>1-4</kbd><span class="zh">推进档位</span></span>',
         '<span><kbd>LMB</kbd><span class="zh">开火</span></span>',
         '<span><kbd>5-0 F</kbd><span class="zh">武器</span></span>',
+        '<span><kbd>L</kbd><span class="zh">探照灯</span></span>',
         '<span><kbd>G</kbd><span class="zh">模式</span></span>',
         '<span><kbd>SHIFT</kbd><span class="zh">加速</span></span>',
         '<span><kbd>M</kbd><span class="zh">星图</span></span>',

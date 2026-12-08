@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Pulsar, type PulsarOptions } from './Pulsar';
 import { SkyDome } from './SkyDome';
 import { Starfield } from './Starfield';
 import { Planet, type PlanetOptions } from './Planet';
@@ -31,7 +32,8 @@ export interface UniverseDefinition {
   };
   stars: { count: number; colorBias: number; brightness: number };
   nebula: { count: number; colors: THREE.Color[]; focus?: THREE.Vector3 };
-  suns: { position: THREE.Vector3; radius: number; color: THREE.Color; intensity: number }[];
+  suns: { position: THREE.Vector3; radius: number; color: THREE.Color; intensity: number; name?: string; nameZh?: string }[];
+  pulsars?: PulsarOptions[];
   planets: PlanetOptions[];
   galaxy?: { position: THREE.Vector3; rotation: THREE.Euler; radius: number; core: THREE.Color; arm: THREE.Color; dust: THREE.Color };
   asteroids: {
@@ -83,6 +85,7 @@ export class Universe {
   private readonly dustClouds: DustClouds;
   readonly planets: Planet[] = [];
   private readonly suns: Sun[] = [];
+  readonly pulsars: Pulsar[] = [];
   private readonly galaxy?: Galaxy;
   readonly asteroids: AsteroidField;
   readonly blackHole?: BlackHole;
@@ -136,6 +139,11 @@ export class Universe {
       const sun = new Sun(s.position, s.radius, s.color, s.intensity);
       this.suns.push(sun);
       this.bgScene.add(sun.group);
+    }
+    for (const o of def.pulsars ?? []) {
+      const ps = new Pulsar(o);
+      this.pulsars.push(ps);
+      this.bgScene.add(ps.group);
     }
     for (const p of def.planets) {
       const planet = new Planet({ ...p, fill: p.fill ?? def.ambient.clone().multiplyScalar(1.2) }, this.sunDirection, this.sunColor);
@@ -205,11 +213,12 @@ export class Universe {
   mapBodies(): MapBody[] {
     const d = this.def;
     const out: MapBody[] = [];
-    d.suns.forEach((s, i) => out.push({ kind: 'sun', name: i ? 'COMPANION STAR' : 'PRIMARY STAR', nameZh: i ? '伴星' : '主恒星', position: s.position, radius: s.radius, color: '#ffd9a0' }));
+    d.suns.forEach((s, i) => out.push({ kind: 'sun', name: s.name ?? (i ? 'COMPANION STAR' : 'PRIMARY STAR'), nameZh: s.nameZh ?? (i ? '伴星' : '主恒星'), position: s.position, radius: s.radius, color: '#ffd9a0' }));
     for (const p of d.planets) {
       const c = p.colorB;
       out.push({ kind: 'planet', name: p.name ?? 'PLANET', nameZh: p.nameZh ?? '行星', position: p.position, radius: p.radius, color: `rgb(${(c.r * 255) | 0},${(c.g * 255) | 0},${(c.b * 255) | 0})` });
     }
+    for (const p of d.pulsars ?? []) out.push({ kind: 'sun', name: p.name, nameZh: p.nameZh, position: p.position, radius: p.radius, color: '#9fd0ff' });
     if (d.blackHole) out.push({ kind: 'blackhole', name: d.blackHole.name, nameZh: d.blackHole.nameZh, position: d.blackHole.position, radius: d.blackHole.rs * 13, color: '#ff9a4a' });
     (d.comets ?? []).forEach((c, i) => out.push({ kind: 'comet', name: c.name, nameZh: c.nameZh, position: c.position, radius: 40, extra: this.comets[i].tailDir.clone().multiplyScalar(c.length), color: '#9cc8ff' }));
     out.push({ kind: 'asteroids', name: 'ASTEROID FIELD', nameZh: '小行星带', position: d.asteroids.center, radius: 0, extra: d.asteroids.extent, color: '#8a8f99' });
@@ -243,6 +252,7 @@ export class Universe {
   setTransitView(on: boolean): void {
     for (const p of this.planets) p.group.visible = !on;
     for (const s of this.suns) s.group.visible = !on;
+    for (const p of this.pulsars) p.group.visible = !on;
     if (this.galaxy) this.galaxy.group.visible = !on;
     if (this.blackHole) this.blackHole.group.visible = !on;
     for (const c of this.comets) c.group.visible = !on;
@@ -270,6 +280,7 @@ export class Universe {
     this.nebula.update(time);
     for (const p of this.planets) p.update(dt, time);
     for (const s of this.suns) s.update(time);
+    for (const p of this.pulsars) p.update(dt, time, camera.position);
     this.galaxy?.update(dt, pixelRatio);
     this.blackHole?.update(time);
     for (const c of this.comets) c.update(time);
@@ -283,6 +294,7 @@ export class Universe {
     this.dustClouds.dispose();
     for (const p of this.planets) p.dispose();
     for (const s of this.suns) s.dispose();
+    for (const p of this.pulsars) p.dispose();
     this.galaxy?.dispose();
     this.asteroids.dispose();
     this.blackHole?.dispose();

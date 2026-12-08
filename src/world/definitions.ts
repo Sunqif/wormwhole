@@ -27,7 +27,13 @@ export const ORIGIN: UniverseDefinition = {
     colors: [C(0.18, 0.3, 0.5), C(0.25, 0.3, 0.42), C(0.12, 0.28, 0.4), C(0.3, 0.28, 0.4)],
     focus: V(-0.6, 0.2, -0.8),
   },
-  suns: [{ position: V(14000, 5200, -4000), radius: 240, color: C(0.92, 0.95, 1.0), intensity: 1.0 }],
+  suns: [
+    { position: V(14000, 5200, -4000), radius: 240, color: C(0.92, 0.95, 1.0), intensity: 1.0 },
+    { position: V(30000, 9000, -36000), radius: 520, color: C(0.55, 0.7, 1.0), intensity: 1.6, name: 'BLUE GIANT KX-B7', nameZh: '蓝巨星' },
+    { position: V(-26000, -4000, -30000), radius: 150, color: C(1.0, 0.42, 0.22), intensity: 1.2, name: 'RED DWARF KX-R2', nameZh: '红矮星' },
+    { position: V(-6000, 11000, -42000), radius: 90, color: C(0.95, 0.97, 1.0), intensity: 2.2, name: 'WHITE DWARF KX-W1', nameZh: '白矮星' },
+  ],
+  pulsars: [{ position: V(-13000, -5200, -26000), radius: 150, color: C(0.55, 0.8, 1.0), period: 1.6, axis: V(0.3, 1, 0.2), name: 'PULSAR PSR KX-0', nameZh: '中子星 · 脉冲星' }],
   planets: [
     {
       kind: 'rocky',
@@ -109,7 +115,10 @@ export const DESTINATION: UniverseDefinition = {
   suns: [
     { position: V(-15500, 5600, -9500), radius: 420, color: C(1.0, 0.82, 0.55), intensity: 1.3 },
     { position: V(-14400, 4700, -10600), radius: 230, color: C(0.6, 0.75, 1.0), intensity: 1.5 },
+    { position: V(26000, -6000, -34000), radius: 380, color: C(1.0, 0.55, 0.3), intensity: 1.3, name: 'RED GIANT EL-R4', nameZh: '红巨星' },
+    { position: V(9000, 12000, -40000), radius: 110, color: C(0.85, 0.9, 1.0), intensity: 2.2, name: 'WHITE DWARF EL-W3', nameZh: '白矮星' },
   ],
+  pulsars: [{ position: V(15000, 7000, -28000), radius: 180, color: C(0.75, 0.6, 1.0), period: 0.9, axis: V(-0.4, 1, 0.3), name: 'MAGNETAR SGR EL-1', nameZh: '中子星 · 磁星' }],
   planets: [
     {
       kind: 'ocean',

@@ -44,6 +44,7 @@ npm run preview    # 本地预览 dist/
 | 鼠标左键 | 开火（瞄准点就是十字光标所在处） |
 | `5` `6` `7` `8` `9` `0` / `F` | 选择 / 轮换武器 |
 | `G` | 武器副功能：鱼雷切换连续 / 集束 / 并排齐射，无人机召回 |
+| `L` | 探照灯开关（机头聚光灯，照亮前方小行星与星体暗面，带淡淡光束） |
 
 ### 武器 / Weapons
 
@@ -94,7 +95,7 @@ npm run preview    # 本地预览 dist/
 
 ## 导演模式 / Director mode
 
-实时调节，自动保存到 `localStorage`：虫洞颜色（含预设）、跃迁速度、飞船速度、相机距离、特效强度、星云密度（默认 0：深空基本全黑，只留星光，实体更好分辨）、渲染分辨率。另有 Demo / Warp / Reset / 恢复默认按钮。
+实时调节，自动保存到 `localStorage`：虫洞颜色（含预设）、跃迁速度、飞船速度、相机距离、特效强度、星云密度（默认 36%：长曝光般的淡银河与星尘；配合背光面反照补光与镜头侧柔光，实体清晰又不失真实）、渲染分辨率。另有 Demo / Warp / Reset / 恢复默认按钮。
 
 ## 技术要点 / How it works
 
@@ -119,7 +120,7 @@ src/
   App.ts                  组装、主循环、输入与阶段事件
   core/                   Engine（渲染器/相机/循环）、Input、CameraRig
   world/                  Universe、definitions（两个宇宙）、SkyDome、Starfield、Planet、
-                          Sun、Nebula、DustClouds、Galaxy、Asteroids、SpaceDust、WarpFlyby（曲率航行掠过的行星 / 星云 / 碎石）
+                          Sun、Nebula、DustClouds、Galaxy、Asteroids、SpaceDust、WarpFlyby（曲率航行掠过的行星 / 星云 / 碎石）、Pulsar（中子星：自转扫射的双极辐射束、脉冲闪光、星风星云环）
   ship/                   ShipModel、Ship、EngineFlame、EngineExhaust、
                           WarpRings（曲率场环）、FlightController（四档推进）
   world/ (v2)             BlackHole（光线追踪黑洞）、Comet（彗星）
