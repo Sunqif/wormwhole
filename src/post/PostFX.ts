@@ -23,7 +23,7 @@ const FinalShader = {
     uWarpTint: { value: 0 },
     uWarpCurve: { value: 0 },
     uTintColor: { value: new THREE.Color(0.4, 0.7, 1) },
-    uExposure: { value: 0.9 },
+    uExposure: { value: 1.0 },
     uSaturation: { value: 0.72 },
     uContrast: { value: 1.12 },
   },

@@ -96,6 +96,10 @@ export class App implements SequenceHost {
   private readonly sweepLights: THREE.PointLight[] = [];
   /** The concentrated light ahead at light speed, catching the nose and upper hull. */
   private readonly beamLight = new THREE.DirectionalLight(0xcfe0ff, 0);
+  /** light bounced back off the system's worlds and dust: lifts the night side out of pure black */
+  private readonly bounce = new THREE.DirectionalLight(0x8fa4c8, 0.32);
+  /** a faint fill from the viewer's side (the photographer's fill card) so shapes always read */
+  private readonly viewFill = new THREE.DirectionalLight(0xc8d6ff, 0.22);
 
   async init(container: HTMLElement): Promise<void> {
     this.startScreen = new StartScreen(document.body);
@@ -136,7 +140,7 @@ export class App implements SequenceHost {
       this.fg.add(this.flyby.near);
 
       this.fg.add(this.hemi, this.sun, this.sun.target, this.ship.group, this.ship.exhaust.mesh, this.wormhole.group, this.dust.mesh, this.warpStreaks.mesh);
-      this.fg.add(this.beamLight, this.beamLight.target);
+      this.fg.add(this.beamLight, this.beamLight.target, this.bounce, this.bounce.target, this.viewFill, this.viewFill.target);
       for (let i = 0; i < 3; i++) {
         const l = new THREE.PointLight(0xffffff, 0, 0, 2);
         this.sweepLights.push(l);
@@ -861,6 +865,12 @@ export class App implements SequenceHost {
   private updateSweepLights(): void {
     const fx = this.sequence.fx;
     const s = this.ship;
+    // fill lights ride with the ship: bounce from opposite the sun, soft fill from the camera
+    const cam = this.engine.camera.position;
+    this.bounce.target.position.copy(s.group.position);
+    this.bounce.position.copy(s.group.position).addScaledVector(this.active.sunDirection, -1000).addScaledVector(this.tmp.set(0, 1, 0), -300);
+    this.viewFill.target.position.copy(s.group.position);
+    this.viewFill.position.copy(cam).addScaledVector(this.tmp.set(0, 1, 0).applyQuaternion(this.engine.camera.quaternion), 20);
     const on = this.sequence.active ? smoothstep(0.2, 0.8, s.warp) * (fx.inTransit ? 1 : 0.6) * Math.min(1.3, this.settings.fxIntensity) : 0;
     const fwd = s.forward;
     const up = this.tmp2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
