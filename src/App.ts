@@ -987,6 +987,8 @@ export class App implements SequenceHost {
     const camDist = Math.max(1, -p.z);
     const size = ((this.wormhole.radius * 2.6) / camDist / Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))) * (h / 2);
     const cinematic = this.demo || seq.active || this.state === 'menu';
+    // no aiming cross while the ship flies itself
+    document.body.classList.toggle('autopilot', this.demo || seq.active);
 
     this.hud.setDrive(seq.active ? 0 : this.flight.tier, seq.active || this.demo);
     const tierIdx = seq.active ? 0 : this.flight.tier;
@@ -1040,6 +1042,7 @@ export class App implements SequenceHost {
       warp: s.warp,
       alpha: !this.hudVisible || this.state === 'menu' ? 0 : cinematic ? 0.35 : 0.9,
       locked: seq.active,
+      marker: !cinematic,
     });
   }
 

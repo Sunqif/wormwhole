@@ -13,6 +13,7 @@ export interface InstrumentState {
   warp: number; // 0..1
   alpha: number; // overall opacity
   locked: boolean; // autopilot engaged
+  marker: boolean; // show the flight-path marker (hidden while the ship flies itself)
 }
 
 const MAIN = 'rgba(215, 235, 250, ';
@@ -57,7 +58,7 @@ export class FlightInstruments {
     this.headingTape(c, cx, 62, s.heading);
     this.pitchLadder(c, cx, cy, s.pitch, s.roll);
     this.arcs(c, cx, cy, s);
-    this.fpm(c, cx, cy, s.locked);
+    if (s.marker) this.fpm(c, cx, cy, s.locked);
     c.globalAlpha = 1;
   }
 

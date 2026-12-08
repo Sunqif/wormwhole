@@ -36,7 +36,7 @@ html, body {
 
 #app { position: fixed; inset: 0; }
 canvas#scene { display: block; position: fixed; inset: 0; outline: none; cursor: crosshair; }
-body.locked canvas#scene { cursor: none; }
+body.locked canvas#scene, body.autopilot canvas#scene { cursor: none; }
 
 /* ------------------------------------------------------------------ HUD */
 .hud { position: fixed; inset: 0; pointer-events: none; transition: opacity 0.6s ease; z-index: 10; }
