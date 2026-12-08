@@ -97,9 +97,9 @@ export class App implements SequenceHost {
   /** The concentrated light ahead at light speed, catching the nose and upper hull. */
   private readonly beamLight = new THREE.DirectionalLight(0xcfe0ff, 0);
   /** light bounced back off the system's worlds and dust: lifts the night side out of pure black */
-  private readonly bounce = new THREE.DirectionalLight(0x8fa4c8, 0.32);
+  private readonly bounce = new THREE.DirectionalLight(0x8fa4c8, 0.5);
   /** a faint fill from the viewer's side (the photographer's fill card) so shapes always read */
-  private readonly viewFill = new THREE.DirectionalLight(0xc8d6ff, 0.22);
+  private readonly viewFill = new THREE.DirectionalLight(0xc8d6ff, 0.36);
 
   async init(container: HTMLElement): Promise<void> {
     this.startScreen = new StartScreen(document.body);

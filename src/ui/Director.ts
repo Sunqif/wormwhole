@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS: DirectorSettings = {
   shipSpeed: 1,
   cameraDistance: 1,
   fxIntensity: 1,
-  nebulaDensity: 0.22,
+  nebulaDensity: 0.36,
   renderScale: 1,
 };
 
@@ -29,7 +29,7 @@ export function loadSettings(): DirectorSettings {
     if (raw) {
       const saved = JSON.parse(raw) as Partial<DirectorSettings> & { v?: number };
       // v2: space defaults to black; older saves keep everything but the nebula setting
-      if ((saved.v ?? 1) < 3) delete saved.nebulaDensity;
+      if ((saved.v ?? 1) < 4) delete saved.nebulaDensity;
       return { ...DEFAULT_SETTINGS, ...saved };
     }
   } catch {
@@ -40,7 +40,7 @@ export function loadSettings(): DirectorSettings {
 
 function saveSettings(s: DirectorSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, v: 3 }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, v: 4 }));
   } catch {
     /* ignore */
   }
