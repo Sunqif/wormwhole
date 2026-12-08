@@ -893,7 +893,7 @@ export class App implements SequenceHost {
     // the Alcubierre bubble around the whole ship: contracting ahead, expanding behind
     L.drive = wdFree * kf;
     L.drivePos.copy(this.ship.group.position);
-    L.driveSize.set(13.5, 8.5);
+    L.driveSize.set(34, 15);
     // behind the tail the drive stretches space out: the wake of the curvature drive
     L.wake = Math.max(wdFree, fx.inTransit ? fx.bubble * 0.45 : 0) * kf;
     L.wakeLength = 70;

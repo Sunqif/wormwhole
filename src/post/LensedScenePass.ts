@@ -281,70 +281,103 @@ const LENS_FRAG = /* glsl */ `
     return vec3(1.0, 0.62, 0.42) * glow * k * 0.08;
   }
 
+  // ray segment [t0, t1] inside the scaled ellipsoid |S| < R (S0, Sd: the ray in scaled space)
+  vec2 ellSeg(vec3 S0, vec3 Sd, float R) {
+    float A = dot(Sd, Sd);
+    float B = dot(S0, Sd);
+    float C = dot(S0, S0) - R * R;
+    float h = B * B - A * C;
+    if (h <= 0.0) return vec2(1.0, -1.0);
+    h = sqrt(h);
+    return vec2((-B - h) / A, (-B + h) / A);
+  }
+
+  void driveSample(vec3 P, vec3 v, float Lz, float Rr, float t, inout vec3 push, inout float blue, inout float red, inout float ring, inout vec3 ringN, inout float rim) {
+    float x = dot(P, v);
+    vec3 rp = P - v * x;
+    float rho = length(rp);
+    float r = length(vec2(x / Lz, rho / Rr));
+    float q = (r - 1.0) / 0.085;
+    float wall = exp(-q * q);
+    float c = x / (Lz * max(r, 1e-3));
+    float theta = c * wall;
+    // ahead the crests run inward and crowd together; behind they run out and spread apart
+    // rings round the flight axis: crowding in toward the nose ahead, opening out behind
+    float ph = c > 0.0 ? sqrt(1.0 - c) * 11.0 + uFlowTime * 1.3 : (1.0 + c) * (1.0 + c) * 4.5 - uFlowTime * 0.9;
+    float sn = 0.5 + 0.5 * sin(ph * 6.2831853);
+    float rip = 0.25 + 0.75 * sn * sn * sn;
+    vec3 nrm = normalize(v * (x / (Lz * Lz)) + rp / (Rr * Rr) + vec3(1e-6));
+    push -= nrm * theta * rip * t;
+    blue += max(theta, 0.0) * rip * t;
+    red += max(-theta, 0.0) * rip * t;
+    rim += wall * t;
+    float s2 = clamp(1.0 - c * c, 0.0, 1.0);
+    float e = s2 * s2 * s2 * s2 * wall;
+    ring += e * t;
+    ringN += rp / max(rho, 1e-3) * e * t;
+  }
+
   // The warp bubble itself, after the Alcubierre metric. The ship rides in a flat pocket of space
-  // whose wall is an ellipsoid (half-length uDriveSize.x along the flight axis, radius .y). The
-  // expansion of space is theta = v (x / r) df/dr: it lives on the wall, is negative ahead of
-  // the ship (space contracts), positive behind (space expands) and zero beside it. Light seen
-  // through the wall ahead is drawn in toward the axis, with ripples converging on the ship and
-  // crowding together, blue-shifted; behind it is pushed out, ripples streaming away and
-  // spreading apart, red-shifted. The exotic energy that holds the bubble open sits in a ring
-  // around its equator (energy density ~ -(rho/r)^2 (df/dr)^2), seen as a violet shimmer.
+  // whose wall is an ellipsoid (half-length uDriveSize.x along the flight axis, radius .y), big
+  // enough that the chase camera rides inside it too. The expansion of space is
+  // theta = v (x / r) df/dr: it lives on the wall, is negative ahead of the ship (space
+  // contracts), positive behind (space expands) and zero beside it. Light seen through the wall
+  // ahead is drawn in toward the axis, with bright crests converging on the ship and crowding
+  // together, blue-shifted; behind it is pushed out, crests streaming away and spreading apart,
+  // red-shifted. The exotic energy that holds the bubble open sits in a ring around its equator,
+  // seen as a violet shimmer; where the sight line grazes the wall it lights up as a thin rim.
   vec3 warpDrive(inout vec3 d) {
     vec3 v = uVelDir;
     vec3 o = uCamPos - uDrivePos;
     float Lz = uDriveSize.x;
     float Rr = uDriveSize.y;
-    float rB = max(Lz, Rr) * 1.5;
-    float bb = dot(o, d);
-    float h = bb * bb - (dot(o, o) - rB * rB);
-    if (h < 0.0) return vec3(0.0);
-    float sh = sqrt(h);
-    float tn = max(-bb - sh, 0.0);
-    float tf = -bb + sh;
-    if (tf <= tn) return vec3(0.0);
-    const int N = 40;
-    float dt = (tf - tn) / float(N);
+    // scaled space: the wall is the unit sphere
+    float ox = dot(o, v);
+    float dx = dot(d, v);
+    vec3 S0 = v * (ox / Lz) + (o - v * ox) / Rr;
+    vec3 Sd = v * (dx / Lz) + (d - v * dx) / Rr;
+    vec2 outer = ellSeg(S0, Sd, 1.26);
+    if (outer.y <= max(outer.x, 0.0)) return vec3(0.0);
+    vec2 inner = ellSeg(S0, Sd, 0.74);
     vec3 push = vec3(0.0);
     float blue = 0.0;
     float red = 0.0;
     float ring = 0.0;
+    float rim = 0.0;
     vec3 ringN = vec3(0.0);
-    for (int i = 0; i < N; i++) {
-      vec3 P = o + d * (tn + (float(i) + 0.5) * dt);
-      float x = dot(P, v);
-      vec3 rp = P - v * x;
-      float rho = length(rp);
-      float r = length(vec2(x / Lz, rho / Rr));
-      if (r > 1.45) continue;
-      float wall = exp(-pow((r - 1.0) / 0.17, 2.0));
-      float c = x / (Lz * max(r, 1e-3));
-      float theta = c * wall;
-      // ahead the crests run inward and crowd together; behind they run out and spread apart
-      float ph = c > 0.0 ? r * 9.0 + uFlowTime * 4.0 : log(r + 0.25) * 7.0 - uFlowTime * 3.2;
-      float rip = 0.55 + 0.45 * sin(ph * 6.2831853);
-      vec3 nrm = normalize(v * (x / (Lz * Lz)) + rp / (Rr * Rr) + vec3(1e-6));
-      push -= nrm * theta * rip * dt;
-      blue += max(theta, 0.0) * rip * dt;
-      red += max(-theta, 0.0) * rip * dt;
-      float s2 = clamp(1.0 - c * c, 0.0, 1.0);
-      float e = s2 * s2 * s2 * s2 * wall * wall;
-      ring += e * dt;
-      ringN += rp / max(rho, 1e-3) * e * dt;
+    // the wall is crossed in up to two pieces: [outer.x, inner.x] and [inner.y, outer.y]
+    vec2 segA = inner.y > inner.x ? vec2(outer.x, inner.x) : outer;
+    vec2 segB = inner.y > inner.x ? vec2(inner.y, outer.y) : vec2(0.0);
+    const int N = 18;
+    for (int s = 0; s < 2; s++) {
+      vec2 sg = s == 0 ? segA : segB;
+      sg.x = max(sg.x, 0.0);
+      if (sg.y <= sg.x) continue;
+      float dt = (sg.y - sg.x) / float(N);
+      for (int i = 0; i < N; i++) {
+        vec3 P = o + d * (sg.x + (float(i) + 0.5) * dt);
+        driveSample(P, v, Lz, Rr, dt, push, blue, red, ring, ringN, rim);
+      }
     }
     float k = uDrive / Rr;
     vec3 dIn = d;
     // the exotic ring bends light too, outward from the axis, with a shimmer running round it
     float sw = 0.7 + 0.3 * sin(uFlowTime * 5.0 + dot(ringN, vec3(3.1, 1.7, 2.3)));
-    vec3 off = (push * 0.11 + ringN * 0.05 * sw) * k;
+    vec3 off = (push * 0.32 + ringN * 0.08 * sw) * k;
     d = normalize(dIn + off);
-    float dz = clamp(length(off) * 18.0, 0.0, 1.0) * uDrive;
+    float dz = clamp(length(off) * 14.0, 0.0, 1.0) * uDrive;
     if (dz > gDisp) {
       gDisp = dz;
-      gDispR = normalize(dIn + off * 0.6);
-      gDispB = normalize(dIn + off * 1.5);
+      gDispR = normalize(dIn + off * 0.55);
+      gDispB = normalize(dIn + off * 1.6);
     }
-    vec3 col = vec3(0.45, 0.7, 1.25) * blue * 0.04 + vec3(1.15, 0.55, 0.3) * red * 0.032 + vec3(0.75, 0.45, 1.3) * ring * 0.014 * sw;
-    return col * k * Rr;
+    // a thin bright rim where the sight line runs along the wall
+    float rm = rim * k;
+    rm = rm * rm * rm;
+    float fb = blue / max(blue + red, 1e-4);
+    vec3 rimCol = mix(vec3(1.2, 0.5, 0.28), vec3(0.4, 0.75, 1.4), fb);
+    vec3 col = vec3(0.35, 0.68, 1.35) * blue * 0.11 + vec3(1.25, 0.5, 0.22) * red * 0.09 + vec3(0.75, 0.42, 1.3) * ring * 0.02 * sw;
+    return col * k * Rr + rimCol * min(rm * 0.25, 0.8) * uDrive;
   }
 
   void main() {
