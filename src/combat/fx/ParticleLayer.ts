@@ -12,6 +12,8 @@ export const enum PK {
   Fire = 3,
   /** hard-edged dark disc (the singularity's shadow) */
   Void = 4,
+  /** even-width glowing line segment (trails): pair with stretch 1, vel = the segment, drag -1 */
+  Line = 5,
 }
 
 export interface ParticleSpec {
@@ -34,7 +36,7 @@ export interface ParticleSpec {
   g1?: number;
   b1?: number;
   alpha?: number;
-  /** velocity damping per second */
+  /** velocity damping per second; negative = the particle stays put (trail segments) */
   drag?: number;
   /** streak length per unit of speed (sparks) */
   stretch?: number;
@@ -72,7 +74,21 @@ const VERT = /* glsl */ `
     float size = iMisc.x;
     vec2 corner = position.xy;
     vec2 off;
-    if (iMisc.y > 0.0) {
+    if (iMisc.z > 4.5) {
+      // line segment: a true 3D segment from tail to head, widened across its screen direction
+      vec3 vv = mat3(modelViewMatrix) * iVel;
+      vec3 tail = mv.xyz - vv;
+      vec2 a = mv.xy / max(-mv.z, 0.01);
+      vec2 b = tail.xy / max(-tail.z, 0.01);
+      vec2 ax = a - b;
+      float l = length(ax);
+      ax = l > 1e-6 ? ax / l : vec2(1.0, 0.0);
+      vec2 nx = vec2(ax.y, -ax.x); // (keeps the quad front-facing)
+      mv.xyz = mix(tail, mv.xyz, corner.y + 0.5);
+      // never thinner than ~2 px, so distant tracers still read as lines
+      off = nx * corner.x * max(size, -mv.z * 0.005);
+      vUv = vec2(corner.x * 2.0, 0.0);
+    } else if (iMisc.y > 0.0) {
       // streak along the on-screen direction of motion, from the head back along the path
       vec3 vv = mat3(modelViewMatrix) * iVel;
       vec3 tail = mv.xyz - vv * iMisc.y;
@@ -81,7 +97,7 @@ const VERT = /* glsl */ `
       vec2 ax = a - b;
       float l = length(ax);
       ax = l > 1e-5 ? ax / l : vec2(1.0, 0.0);
-      vec2 nx = vec2(-ax.y, ax.x);
+      vec2 nx = vec2(ax.y, -ax.x); // (keeps the quad front-facing)
       float len = length(vv) * iMisc.y;
       off = nx * corner.x * size + vec3(ax, 0.0).xy * (corner.y - 0.5) * (len + size);
       vUv = vec2(corner.x * 2.0, corner.y * 2.0 + 0.0);
@@ -138,10 +154,15 @@ const FRAG = /* glsl */ `
       float m = smoothstep(1.0, 0.15, r2 + (n - 0.5) * 1.1);
       col *= 0.55 + 1.1 * n + exp(-r2 * 6.0) * 0.8;
       a *= m;
-    } else {
+    } else if (vKind < 4.5) {
       // void: an inky disc with a soft rim
       a *= smoothstep(1.0, 0.55, r2);
       col = vec3(0.0);
+    } else {
+      // line: a soft, even-width glowing segment with a hot core
+      float across = abs(uv.x);
+      a *= exp(-across * across * 5.0);
+      col += vec3(max(col.r, max(col.g, col.b))) * exp(-across * across * 60.0) * 0.5;
     }
     if (a < 0.002) discard;
     // additive layers send colour * alpha; the smoke layer is premultiplied over
@@ -277,6 +298,7 @@ export class ParticleLayer {
       }
       const i3 = i * 3, i6 = i * 6;
       const drag = misc[i6];
+      if (drag < 0) continue;
       if (drag > 0) {
         const k = Math.exp(-drag * dt);
         v[i3] *= k; v[i3 + 1] *= k; v[i3 + 2] *= k;

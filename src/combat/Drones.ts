@@ -14,6 +14,7 @@ export interface Drone {
   phase: number;
   cooldown: number;
   burst: number;
+  missile: number;
 }
 
 /** A point to attack, kept current by the weapon system (rocks move). */
@@ -61,7 +62,7 @@ export class DroneWing {
       grp.scale.setScalar(1.7);
       grp.visible = false;
       this.group.add(grp);
-      this.drones.push({ group: grp, pos: new THREE.Vector3(), vel: new THREE.Vector3(), quat: new THREE.Quaternion(), state: 'docked', slot: slots[i], phase: i * 1.7, cooldown: 0, burst: 0 });
+      this.drones.push({ group: grp, pos: new THREE.Vector3(), vel: new THREE.Vector3(), quat: new THREE.Quaternion(), state: 'docked', slot: slots[i], phase: i * 1.7, cooldown: 0, burst: 0, missile: 1 + i * 0.7 });
     }
   }
 
@@ -96,9 +97,9 @@ export class DroneWing {
   }
 
   /**
-   * Fly the wing. `fire` is called when a drone shoots (from, direction).
+   * Fly the wing. `fire` is called when a drone's gun shoots, `launch` when it looses a missile.
    */
-  update(dt: number, ship: { pos: THREE.Vector3; quat: THREE.Quaternion; vel: THREE.Vector3 }, glow: ParticleLayer, fire: (from: THREE.Vector3, dir: THREE.Vector3, vel: THREE.Vector3) => void): void {
+  update(dt: number, ship: { pos: THREE.Vector3; quat: THREE.Quaternion; vel: THREE.Vector3 }, glow: ParticleLayer, fire: (from: THREE.Vector3, dir: THREE.Vector3, vel: THREE.Vector3) => void, launch: (from: THREE.Vector3, dir: THREE.Vector3, vel: THREE.Vector3) => void): void {
     if (!this.deployed) return;
     this.sortieTime += dt;
     if (this.target && !this.target.alive()) this.target = null;
@@ -155,6 +156,7 @@ export class DroneWing {
       // shoot in bursts when lined up
       if (d.state === 'attack' && this.target) {
         d.cooldown -= dt;
+        d.missile -= dt;
         const to = _v.copy(this.target.pos).sub(d.pos);
         const dist = to.length();
         to.multiplyScalar(1 / Math.max(dist, 1e-3));
@@ -163,7 +165,13 @@ export class DroneWing {
           const nose = _w.set(0, 0, -1.4).applyQuaternion(d.quat).add(d.pos);
           fire(nose, to, d.vel);
           d.burst++;
-          d.cooldown = d.burst % 4 === 0 ? 0.6 : 0.09;
+          d.cooldown = d.burst % 6 === 0 ? 0.5 : 0.07;
+        }
+        // missiles from the belly rack, roughly every three seconds
+        if (d.missile <= 0 && facing > 0.6 && dist > 40 && dist < 1200) {
+          const rack = _w.set((d.burst % 2 ? 0.6 : -0.6), -0.5, 0).applyQuaternion(d.quat).add(d.pos);
+          launch(rack.clone(), to.clone(), d.vel.clone());
+          d.missile = 2.4 + Math.random() * 1.4;
         }
       }
     }

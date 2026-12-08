@@ -67,12 +67,14 @@ const FinalShader = {
       // cannot smear across and wash out the frame.
       if (uRadialBlur > 0.001) {
         vec2 toC = uBlurCenter - uv;
+        // keep the middle of the frame (the ship) sharp; the streaming edges carry the blur
+        float rb = uRadialBlur * smoothstep(0.1, 0.42, length(toC * vec2(1.6, 1.0)));
         float w0 = 1.0 / (1.0 + dot(col, vec3(0.2126, 0.7152, 0.0722)));
         vec3 acc = col * w0;
         float wsum = w0;
         for (int i = 1; i < 14; i++) {
           float f = float(i) / 14.0;
-          vec3 s = sampleCA(uv + toC * f * uRadialBlur * 0.35, ca);
+          vec3 s = sampleCA(uv + toC * f * rb * 0.35, ca);
           float w = (1.0 - f) / (1.0 + dot(s, vec3(0.2126, 0.7152, 0.0722)));
           acc += s * w;
           wsum += w;

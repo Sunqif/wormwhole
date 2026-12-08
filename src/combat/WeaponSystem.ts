@@ -28,7 +28,7 @@ export const WEAPONS: WeaponDef[] = [
   { id: 'singularity', zh: '奇点炸弹', en: 'SINGULARITY', key: '0' },
 ];
 
-export type TorpedoMode = 'salvo' | 'cluster';
+export type TorpedoMode = 'salvo' | 'cluster' | 'volley';
 
 /** What a weapon is aimed at / homing on. */
 type Target =
@@ -66,6 +66,7 @@ interface Bullet {
   life: number;
   damage: number;
   drone: boolean;
+  age: number;
 }
 
 interface Torpedo {
@@ -82,6 +83,16 @@ interface Torpedo {
   sub: boolean;
   startDist: number;
   trail: number;
+  /** drone-launched mini missile */
+  mini: boolean;
+  /** helix phase of the quantum trail */
+  spin: number;
+  /** last trail anchor (for continuous line segments) */
+  last: THREE.Vector3;
+  /** line-abreast offset that collapses onto the target as the volley closes */
+  formation: THREE.Vector3 | null;
+  /** last point of each helix strand (null until the strands start) */
+  helix: [THREE.Vector3, THREE.Vector3] | null;
 }
 
 interface Orb {
@@ -112,6 +123,10 @@ const _u = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _c = new THREE.Color();
+const _c2 = new THREE.Color();
+const _tmpA = new THREE.Vector3();
+const _tmpB = new THREE.Vector3();
+const _tmpC = new THREE.Vector3();
 const _ray = new THREE.Raycaster();
 const UP = new THREE.Vector3(0, 1, 0);
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
@@ -171,6 +186,8 @@ export class WeaponSystem {
   private readonly railB = new THREE.Vector3();
   private singCd = 0;
   private droneAnchor: THREE.Vector3 | null = null;
+  private droneRock: Rock | null = null;
+  private beamPulse = 0;
   private prevFire = false;
   private aimTarget: Target | null = null;
   private readonly aimPoint = new THREE.Vector3();
@@ -232,8 +249,8 @@ export class WeaponSystem {
   alt(): string | null {
     const id = this.weapon.id;
     if (id === 'torpedo') {
-      this.torpedoMode = this.torpedoMode === 'salvo' ? 'cluster' : 'salvo';
-      return this.torpedoMode === 'salvo' ? '连续攻击 SALVO' : '集束攻击 CLUSTER';
+      this.torpedoMode = this.torpedoMode === 'salvo' ? 'cluster' : this.torpedoMode === 'cluster' ? 'volley' : 'salvo';
+      return this.torpedoMode === 'salvo' ? '连续攻击 SALVO' : this.torpedoMode === 'cluster' ? '集束攻击 CLUSTER' : '并排齐射 VOLLEY ×6';
     }
     if (id === 'drones' && this.drones.deployed) {
       this.drones.recall();
@@ -282,7 +299,7 @@ export class WeaponSystem {
         case 'cannon':
           return { id: w.id, level: 1, text: '∞', ready: true, warn: false };
         case 'torpedo':
-          return { id: w.id, level: this.torpedoAmmo / TORPEDO_MAX, text: `${this.torpedoAmmo} · ${this.torpedoMode === 'salvo' ? '连续' : '集束'}`, ready: this.torpedoAmmo > 0, warn: this.torpedoAmmo < 4 };
+          return { id: w.id, level: this.torpedoAmmo / TORPEDO_MAX, text: `${this.torpedoAmmo} · ${this.torpedoMode === 'salvo' ? '连续' : this.torpedoMode === 'cluster' ? '集束' : '齐射'}`, ready: this.torpedoAmmo > 0, warn: this.torpedoAmmo < 4 };
         case 'beam':
           return { id: w.id, level: 1 - this.beamHeat, text: this.beamOverheat ? '过热' : `${Math.round(this.beamHeat * 100)}°`, ready: !this.beamOverheat, warn: this.beamHeat > 0.75 };
         case 'drones':
@@ -333,7 +350,7 @@ export class WeaponSystem {
       this.updateWells(dt);
       this.updateIons(dt);
       const s = this.ship;
-      this.drones.update(dt, { pos: s.group.position, quat: s.group.quaternion, vel: s.velocity }, this.fx.glow, (from, dir, vel) => this.droneShot(from, dir, vel));
+      this.drones.update(dt, { pos: s.group.position, quat: s.group.quaternion, vel: s.velocity }, this.fx.glow, (from, dir, vel) => this.droneShot(from, dir, vel), (from, dir, vel) => this.droneMissile(from, dir, vel));
       if (this.drones.deployed && !this.drones.target && this.droneAnchor) this.retargetDrones(this.droneAnchor);
       if (this.drones.target === null && this.drones.deployed && this.drones.sortieTime > 45) this.drones.recall();
     }
@@ -500,7 +517,7 @@ export class WeaponSystem {
     dir.z += rnd(-1, 1) * 0.004;
     dir.normalize();
     const vel = dir.clone().multiplyScalar(1500).add(this.ship.velocity);
-    this.bullets.push({ pos: muzzle.clone().addScaledVector(dir, 1.2), vel, base: this.ship.velocity.clone(), life: 2.4, damage: 9, drone: false });
+    this.bullets.push({ pos: muzzle.clone().addScaledVector(dir, 1.2), vel, base: this.ship.velocity.clone(), life: 2.4, damage: 9, drone: false, age: 0 });
     // muzzle: flash, cone of sparks, a wisp of propellant smoke
     const sv = this.ship.velocity;
     this.fx.glow.emit({ x: muzzle.x, y: muzzle.y, z: muzzle.z, vx: sv.x, vy: sv.y, vz: sv.z, life: 0.05, size: 1.5, size1: 2.2, r: 3, g: 1.9, b: 0.8, kind: PK.Fire, fadeIn: 0.01 });
@@ -519,7 +536,7 @@ export class WeaponSystem {
     d.x += rnd(-1, 1) * 0.01;
     d.y += rnd(-1, 1) * 0.01;
     d.normalize();
-    this.bullets.push({ pos: from.clone(), vel: d.multiplyScalar(1100).add(vel), base: vel.clone(), life: 1.4, damage: 7, drone: true });
+    this.bullets.push({ pos: from.clone(), vel: d.multiplyScalar(1100).add(vel), base: vel.clone(), life: 1.4, damage: 7, drone: true, age: 0 });
     this.fx.glow.emit({ x: from.x, y: from.y, z: from.z, vx: vel.x, vy: vel.y, vz: vel.z, life: 0.06, size: 1.4, r: 0.8, g: 2.2, b: 4, kind: PK.Glow, fadeIn: 0.01 });
     if (Math.random() < 0.5) this.audio.weaponDrone(this.distFactor(from));
   }
@@ -542,10 +559,18 @@ export class WeaponSystem {
           this.fx.glare(h.point, s * 1.5, _c.setRGB(3, 1.8, 0.8), 0.1);
           this.fx.sparks(h.point, 4, h.normal, 0.6, s * 10, _c.setRGB(3, 1.6, 0.5), 0.6);
         }
+        this.fx.segment(b.pos, h.point, b.drone ? 0.09 : 0.12, b.drone ? _c.setRGB(0.7, 2, 4) : _c.setRGB(3.2, 1.7, 0.55), _c2.setRGB(0.8, 0.12, 0.02), 0.4, 0.9);
         this.bullets.splice(i, 1);
         continue;
       }
+      _w.copy(b.pos);
       b.pos.addScaledVector(b.vel, dt);
+      b.age += dt;
+      // tracer: every step leaves a thin glowing line that lingers and cools
+      {
+        if (b.drone) this.fx.segment(_w, b.pos, 0.09, _c.setRGB(0.7, 2, 4), _c2.setRGB(0.05, 0.25, 0.9), 0.3, 0.8);
+        else this.fx.segment(_w, b.pos, 0.22, _c.setRGB(3.2, 1.7, 0.55), _c2.setRGB(0.8, 0.12, 0.02), 0.5, 0.9);
+      }
       if (b.life <= 0) this.bullets.splice(i, 1);
     }
   }
@@ -575,6 +600,10 @@ export class WeaponSystem {
       return;
     }
     const cluster = this.torpedoMode === 'cluster';
+    if (this.torpedoMode === 'volley') {
+      this.fireVolley();
+      return;
+    }
     const cost = cluster ? 4 : 1;
     if (this.torpedoAmmo < cost) return;
     this.torpedoAmmo -= cost;
@@ -591,9 +620,32 @@ export class WeaponSystem {
     this.fx.puff(from, 3, 0.8, 6, 0.14, 1.2, _v.set(0, -1, 0).applyQuaternion(q), undefined, this.ship.velocity);
   }
 
-  private spawnTorpedo(pos: THREE.Vector3, vel: THREE.Vector3, quat: THREE.Quaternion, target: Target | null, aim: THREE.Vector3, carrier: boolean, sub: boolean, ignite: number): void {
+  /** Six torpedoes at once, line abreast across the wingspan, converging on the target. */
+  private fireVolley(): void {
+    const n = Math.min(6, this.torpedoAmmo);
+    if (n < 2) return;
+    this.torpedoAmmo -= n;
+    this.torpedoCd = 0.8;
+    const q = this.ship.group.quaternion;
+    const target = this.aimTarget && this.targetAlive(this.aimTarget) ? this.aimTarget : null;
+    const names = ['wing-L-outer', 'wing-L-inner', 'wing-L-inner', 'wing-R-inner', 'wing-R-inner', 'wing-R-outer'];
+    for (let k = 0; k < n; k++) {
+      const x = (k - (n - 1) / 2) / ((n - 1) / 2); // -1..1 across the wing
+      const from = this.hardpoint(names[k], new THREE.Vector3());
+      from.add(_v.set(x * 0.6, -0.15, 0).applyQuaternion(q));
+      const vel = this.ship.velocity.clone().add(_v.set(x * 14, -12, -22).applyQuaternion(q));
+      const t = this.spawnTorpedo(from, vel, q, target, this.aimPoint, false, false, 0.22 + Math.abs(x) * 0.04);
+      if (t) t.formation = new THREE.Vector3(x * 26, Math.abs(x) * 3 - 2, 0).applyQuaternion(q);
+      this.fx.puff(from, 2, 0.6, 5, 0.12, 1, _v.set(0, -1, 0).applyQuaternion(q), undefined, this.ship.velocity);
+    }
+    this.audio.weaponTorpedo();
+    this.audio.weaponSplit();
+    this.fx.kick(this.ship.group.position, 4, 0.12, 0.02);
+  }
+
+  private spawnTorpedo(pos: THREE.Vector3, vel: THREE.Vector3, quat: THREE.Quaternion, target: Target | null, aim: THREE.Vector3, carrier: boolean, sub: boolean, ignite: number, mini = false): Torpedo | null {
     const slot = this.torpFree.pop();
-    if (slot === undefined) return;
+    if (slot === undefined) return null;
     const t: Torpedo = {
       slot,
       pos: pos.clone(),
@@ -608,8 +660,14 @@ export class WeaponSystem {
       sub,
       startDist: Math.max(50, pos.distanceTo(target ? this.targetPoint(target, _w) : aim)),
       trail: 0,
+      mini,
+      spin: Math.random() * 6.28,
+      last: pos.clone(),
+      formation: null,
+      helix: null,
     };
     this.torps.push(t);
+    return t;
   }
 
   private freeTorpedo(t: Torpedo): void {
@@ -627,6 +685,11 @@ export class WeaponSystem {
       const lit = t.age > t.ignite;
       if (t.target && !this.targetAlive(t.target)) t.target = null;
       const goal = t.target ? this.targetPoint(t.target, _w).add(t.offset) : _w.copy(t.aim).add(t.offset);
+      if (t.formation) {
+        // hold the line abreast, collapsing onto the target over the last stretch
+        const k = THREE.MathUtils.clamp((goal.distanceTo(t.pos) - 40) / Math.max(120, t.startDist * 0.7), 0, 1);
+        goal.addScaledVector(t.formation, k);
+      }
       const toGoal = _u.copy(goal).sub(t.pos);
       const dist = toGoal.length();
       // cluster carrier: burst into submunitions on the approach
@@ -638,21 +701,21 @@ export class WeaponSystem {
       }
       if (lit) {
         const speed = t.vel.length();
-        const max = shipSpeed + (t.sub ? 1300 : 1100);
+        const max = shipSpeed + (t.mini ? 900 : t.sub ? 1300 : 1100);
         const dir = _v.copy(t.vel).multiplyScalar(1 / Math.max(speed, 1e-3));
         if (dist > 1e-3) {
           toGoal.multiplyScalar(1 / dist);
           // turn toward the goal, faster when close
-          const turn = (t.sub ? 4.5 : 3) * dt * (1 + 2 * Math.max(0, 1 - dist / 300));
+          const turn = (t.mini ? 5.5 : t.sub ? 4.5 : 3) * dt * (1 + 2 * Math.max(0, 1 - dist / 300));
           dir.lerp(toGoal, Math.min(1, turn)).normalize();
         }
-        const ns = Math.min(max, speed + (t.sub ? 2600 : 1900) * dt);
+        const ns = Math.min(max, speed + (t.mini ? 2200 : t.sub ? 2600 : 1900) * dt);
         t.vel.copy(dir).multiplyScalar(ns);
       }
       const step = t.vel.length() * dt;
       const dir = _v.copy(t.vel).normalize();
       // proximity fuse on the target rock, else contact
-      let h = this.trace(t.pos, dir, step + 2, 1.2);
+      let h = this.trace(t.pos, dir, step + 2, t.mini ? 0.8 : 1.2);
       if (!h && t.target && t.target.kind === 'rock' && t.pos.distanceTo(t.target.rock.pos) < t.target.rock.scale * 1.3 + 3) {
         h = { rock: t.target.rock, planet: null, t: 0, point: t.pos.clone(), normal: dir.clone().negate() };
       }
@@ -669,31 +732,103 @@ export class WeaponSystem {
       _m.lookAt(t.pos, _u.copy(t.pos).add(look), UP);
       _q.setFromRotationMatrix(_m);
       t.quat.slerp(_q, lit ? 1 - Math.exp(-dt * 20) : 0.1);
-      const sc = t.sub ? 0.7 : 1;
+      const sc = t.mini ? 0.45 : t.sub ? 0.7 : 1;
       _m.compose(t.pos, t.quat, _u.setScalar(sc));
       this.torpHull.setMatrixAt(t.slot, _m);
       this.torpGlow.setMatrixAt(t.slot, _m);
       // engine and trail
       const tail = _u.set(0, 0, 0.2).applyQuaternion(t.quat).multiplyScalar(sc).add(t.pos);
-      if (lit) {
-        const flick = 0.8 + Math.random() * 0.4;
-        this.fx.glow.draw(tail.x, tail.y, tail.z, 0, 0, 0, 4.5 * sc * flick, 0, PK.Glow, 2.4, 1.6, 0.9);
-        this.fx.glow.draw(tail.x, tail.y, tail.z, 0, 0, 0, 1.4 * sc, 0, PK.Glow, 6, 5, 4);
-        t.trail += dt * 70;
-        while (t.trail >= 1) {
-          t.trail -= 1;
-          const f = Math.random();
-          const px = tail.x - t.vel.x * dt * f, py = tail.y - t.vel.y * dt * f, pz = tail.z - t.vel.z * dt * f;
-          this.fx.glow.emit({ x: px, y: py, z: pz, vx: rnd(-3, 3), vy: rnd(-3, 3), vz: rnd(-3, 3), life: 0.22, size: 1.1 * sc, size1: 0.3, r: 3.6, g: 1.6, b: 0.5, r1: 1, g1: 0.2, b1: 0, kind: PK.Fire, fadeIn: 0.01 });
-          if (Math.random() < 0.45) this.fx.smoke.emit({ x: px, y: py, z: pz, vx: rnd(-2, 2), vy: rnd(-2, 2), vz: rnd(-2, 2), life: rnd(1.6, 2.8), size: 0.9 * sc, size1: 4 * sc, r: 0.3, g: 0.3, b: 0.32, alpha: 0.32, kind: PK.Smoke, drag: 1.5 });
-        }
-      } else {
+      if (lit && t.mini) this.missileTrail(t, tail, dt);
+      else if (lit) this.quantumTrail(t, tail, sc);
+      else {
         this.fx.glow.draw(tail.x, tail.y, tail.z, 0, 0, 0, 1.2, 0, PK.Glow, 0.6, 0.4, 0.3);
-        if (t.age + dt > t.ignite) this.fx.glare(tail, 2.2, _c.setRGB(2.4, 1.6, 1), 0.1);
+        if (t.age + dt > t.ignite) {
+          this.fx.glare(tail, t.mini ? 1.2 : 2.2, t.mini ? _c.setRGB(2.4, 1.6, 1) : _c.setRGB(1.4, 2, 3), 0.1);
+        }
+        t.last.copy(tail);
       }
     }
     this.torpHull.instanceMatrix.needsUpdate = true;
     this.torpGlow.instanceMatrix.needsUpdate = true;
+  }
+
+  /**
+   * The torpedo's quantum wake: a hot cyan filament, a soft violet sheath around it, and two
+   * helical strands of light twisting along the path and slowly unravelling.
+   */
+  private quantumTrail(t: Torpedo, tail: THREE.Vector3, sc: number): void {
+    const g = this.fx.glow;
+    const flick = 0.85 + Math.random() * 0.3;
+    g.draw(tail.x, tail.y, tail.z, 0, 0, 0, 5 * sc * flick, 0, PK.Glow, 0.9, 1.5, 3.2);
+    g.draw(tail.x, tail.y, tail.z, 0, 0, 0, 1.5 * sc, 0, PK.Glow, 5, 6, 7);
+    if (t.last.distanceToSquared(tail) > 1e-4) {
+      this.fx.segment(t.last, tail, 0.3 * sc, _c.setRGB(3.2, 4.4, 6), _c2.setRGB(0.5, 0.15, 1.6), 0.9, 1);
+      this.fx.segment(t.last, tail, 1.7 * sc, _c.setRGB(0.55, 0.3, 1.5), _c2.setRGB(0.12, 0.02, 0.35), 1.3, 0.4);
+    }
+    // basis around the flight direction
+    const dir = _w.copy(t.vel).normalize();
+    const ax = _tmpA.crossVectors(dir, UP);
+    if (ax.lengthSq() < 1e-4) ax.set(1, 0, 0);
+    ax.normalize();
+    const ay = _tmpB.crossVectors(ax, dir);
+    // the strands: continuous lines twisting round the path (one wavelength every ~26 units),
+    // starting a moment after ignition so they don't burst in the camera's face
+    const len = t.last.distanceTo(tail);
+    const n = Math.min(10, Math.max(2, Math.round(len / 3.5)));
+    const R = 0.9 * sc;
+    const live = t.age > t.ignite + 0.12;
+    for (let k = 1; k <= n; k++) {
+      const f = k / n;
+      const px = t.last.x + (tail.x - t.last.x) * f, py = t.last.y + (tail.y - t.last.y) * f, pz = t.last.z + (tail.z - t.last.z) * f;
+      const ph = t.spin + (len * f * Math.PI * 2) / 26;
+      for (let s = 0; s < 2; s++) {
+        const a = ph + s * Math.PI;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        _tmpC.set(px + (ax.x * ca + ay.x * sa) * R, py + (ax.y * ca + ay.y * sa) * R, pz + (ax.z * ca + ay.z * sa) * R);
+        if (live && t.helix) {
+          const cyan = s === 0;
+          this.fx.segment(t.helix[s], _tmpC, 0.16 * sc, cyan ? _c.setRGB(0.9, 2.8, 4.6) : _c.setRGB(2.8, 0.7, 4.2), _c2.setRGB(0.2, 0.05, 0.8), 0.85, 0.9);
+        }
+        if (!t.helix) t.helix = [new THREE.Vector3(), new THREE.Vector3()];
+        t.helix[s].copy(_tmpC);
+      }
+      // stray quantum glints that blink in the wake
+      if (live && Math.random() < 0.03) g.emit({ x: px + rnd(-1.5, 1.5) * sc, y: py + rnd(-1.5, 1.5) * sc, z: pz + rnd(-1.5, 1.5) * sc, vx: rnd(-3, 3), vy: rnd(-3, 3), vz: rnd(-3, 3), life: rnd(0.15, 0.35), size: rnd(0.25, 0.5) * sc, size1: 0, r: 4, g: 4.5, b: 6, kind: PK.Glow, fadeIn: 0.05 });
+    }
+    t.spin += (len * Math.PI * 2) / 26;
+    if (Math.random() < 0.15) this.fx.smoke.emit({ x: tail.x, y: tail.y, z: tail.z, vx: rnd(-2, 2), vy: rnd(-2, 2), vz: rnd(-2, 2), life: rnd(1.2, 2), size: 0.8 * sc, size1: 3 * sc, r: 0.25, g: 0.25, b: 0.32, alpha: 0.18, kind: PK.Smoke, drag: 1.5 });
+    t.last.copy(tail);
+  }
+
+  /** A drone missile's rocket plume: hot line, flame and a smoke ribbon. */
+  private missileTrail(t: Torpedo, tail: THREE.Vector3, dt: number): void {
+    const g = this.fx.glow;
+    g.draw(tail.x, tail.y, tail.z, 0, 0, 0, 2.2 * (0.8 + Math.random() * 0.4), 0, PK.Glow, 2.6, 1.6, 0.8);
+    g.draw(tail.x, tail.y, tail.z, 0, 0, 0, 0.7, 0, PK.Glow, 6, 5, 3.5);
+    if (t.last.distanceToSquared(tail) > 1e-4) this.fx.segment(t.last, tail, 0.16, _c.setRGB(3.6, 2, 0.7), _c2.setRGB(0.7, 0.12, 0.02), 0.35, 1);
+    t.trail += dt * 45;
+    while (t.trail >= 1) {
+      t.trail -= 1;
+      const f = Math.random();
+      const px = tail.x - t.vel.x * dt * f, py = tail.y - t.vel.y * dt * f, pz = tail.z - t.vel.z * dt * f;
+      g.emit({ x: px, y: py, z: pz, vx: rnd(-2, 2), vy: rnd(-2, 2), vz: rnd(-2, 2), life: 0.16, size: 0.6, size1: 0.2, r: 3.6, g: 1.6, b: 0.5, r1: 1, g1: 0.2, b1: 0, kind: PK.Fire, fadeIn: 0.01 });
+      if (Math.random() < 0.6) this.fx.smoke.emit({ x: px, y: py, z: pz, vx: rnd(-1.5, 1.5), vy: rnd(-1.5, 1.5), vz: rnd(-1.5, 1.5), life: rnd(1.2, 2.2), size: 0.5, size1: 2.6, r: 0.34, g: 0.33, b: 0.33, alpha: 0.3, kind: PK.Smoke, drag: 1.5 });
+    }
+    t.last.copy(tail);
+  }
+
+  /** A drone looses a mini missile at its target. */
+  private droneMissile(from: THREE.Vector3, dir: THREE.Vector3, vel: THREE.Vector3): void {
+    const target: Target | null = this.droneRock && this.droneRock.alive ? { kind: 'rock', rock: this.droneRock } : null;
+    _m.lookAt(from, _w.copy(from).add(dir), UP);
+    _q.setFromRotationMatrix(_m);
+    const v = vel.clone().addScaledVector(dir, 60).add(_w.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(20));
+    const aim = _u.copy(from).addScaledVector(dir, 400);
+    const t = this.spawnTorpedo(from, v, _q, target, aim, false, true, 0.12, true);
+    if (t && target && target.kind === 'rock') t.offset.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(target.rock.scale * 0.4);
+    this.fx.glare(from, 1.4, _c.setRGB(3, 2, 1.2), 0.08);
+    this.fx.puff(from, 2, 0.4, 3, 0.1, 0.9, dir.clone().negate(), undefined, vel);
+    this.audio.weaponDroneLaunch();
   }
 
   private splitCarrier(t: Torpedo): void {
@@ -719,6 +854,18 @@ export class WeaponSystem {
   }
 
   private detonateTorpedo(t: Torpedo, p: THREE.Vector3, rock: Rock | null, planet: Planet | null, normal: THREE.Vector3 | null, dir: THREE.Vector3): void {
+    if (t.mini) {
+      if (planet && normal) {
+        const s = this.planetScale(p, 3);
+        this.fx.planetHit(p, normal, s * 0.6);
+        return;
+      }
+      this.fx.explosion(p, 5, { normal: null, base: rock ? rock.drift : undefined, smoke: 0.8, shake: 0.12 });
+      if (rock) this.rockDamage(rock, 140, p, dir.clone().multiplyScalar(70), 0.5, 1.1);
+      this.splash(p, 14, 60, 50, 0.4, rock ?? undefined);
+      this.audio.weaponExplosion(0.4, this.distFactor(p));
+      return;
+    }
     const size = t.sub ? 8 : 15;
     if (planet && normal) {
       const s = this.planetScale(p, size * 0.8);
@@ -793,6 +940,7 @@ export class WeaponSystem {
     // emitter flare
     this.fx.glow.draw(muzzle.x, muzzle.y, muzzle.z, 0, 0, 0, 5 * flick, 0, PK.Glow, 1.6, 2.8, 4.5);
     this.fx.glow.draw(muzzle.x, muzzle.y, muzzle.z, 0, 0, 0, 1.6, 0, PK.Glow, 6, 6, 6);
+    this.beamSpiral(muzzle, end, dir, dt);
     if (!h) {
       this.beamLight.intensity *= Math.exp(-dt * 20);
       return;
@@ -811,6 +959,12 @@ export class WeaponSystem {
       if (Math.random() < 0.5) this.fx.smoke.emit({ x: p.x, y: p.y, z: p.z, vx: n.x * 10 + rnd(-3, 3) + r.drift.x, vy: n.y * 10 + rnd(-3, 3) + r.drift.y, vz: n.z * 10 + rnd(-3, 3) + r.drift.z, life: 3, size: 1.5, size1: 7, r: 0.16, g: 0.15, b: 0.14, alpha: 0.6, kind: PK.Smoke, drag: 0.8 });
       if (Math.random() < dt * 6) this.fx.chunks(p, 1, 0.25, 30, 1.5, r.color, n, r.drift);
       this.rockDamage(r, 560 * dt, p, dir.clone().multiplyScalar(30 * dt), 1.7 * dt, 1.2);
+      // impact corona: pulses of plasma rolling out across the surface
+      this.beamPulse -= dt;
+      if (this.beamPulse <= 0) {
+        this.beamPulse = 0.11;
+        this.fx.plasmaRing(p, 18, 22 + r.scale * 0.8, 0.55, _c.setRGB(1.6, 2.6, 4.2), r.drift, n);
+      }
     } else if (h.planet) {
       const s = this.planetScale(p, 10);
       this.beamLight.intensity = 0;
@@ -826,6 +980,27 @@ export class WeaponSystem {
         this.fx.smoke.emit({ x: p.x, y: p.y, z: p.z, vx: n.x * s, vy: n.y * s, vz: n.z * s, life: 7, size: s, size1: s * 4, r: 0.12, g: 0.11, b: 0.1, alpha: 0.5, kind: PK.Smoke, drag: 0.3 });
       }
       this.hitPulse = Math.max(this.hitPulse, 0.6);
+    }
+  }
+
+  /** Energy coiling around the lance: beads on a double helix streaming out along it. */
+  private beamSpiral(a: THREE.Vector3, b: THREE.Vector3, dir: THREE.Vector3, dt: number): void {
+    const len = Math.min(a.distanceTo(b), 900);
+    const ax = _tmpA.crossVectors(dir, UP);
+    if (ax.lengthSq() < 1e-4) ax.set(1, 0, 0);
+    ax.normalize();
+    const ay = _tmpB.crossVectors(ax, dir);
+    const sv = this.ship.velocity;
+    const n = Math.round(Math.min(60, 900 * dt));
+    for (let k = 0; k < n; k++) {
+      // denser near the emitter where it's seen up close
+      const s = len * Math.pow(Math.random(), 1.8);
+      const R = 0.5 + s * 0.004;
+      const ph = s * 0.12 - this.time * 26 + (k & 1) * Math.PI;
+      const c = Math.cos(ph), si = Math.sin(ph);
+      const ox = ax.x * c + ay.x * si, oy = ax.y * c + ay.y * si, oz = ax.z * c + ay.z * si;
+      const hot = k & 1;
+      this.fx.glow.emit({ x: a.x + dir.x * s + ox * R, y: a.y + dir.y * s + oy * R, z: a.z + dir.z * s + oz * R, vx: sv.x + dir.x * 260 + ox * 6, vy: sv.y + dir.y * 260 + oy * 6, vz: sv.z + dir.z * 260 + oz * 6, life: rnd(0.12, 0.24), size: 0.22 + s * 0.0016, size1: 0.05, r: hot ? 3.5 : 1, g: hot ? 3.8 : 2.4, b: hot ? 5 : 5, kind: PK.Spark, stretch: 0.012, fadeIn: 0.01 });
     }
   }
 
@@ -965,6 +1140,7 @@ export class WeaponSystem {
       const rock = t.rock;
       this.drones.target = { pos: rock.pos, radius: rock.scale, alive: () => rock.alive };
       this.droneAnchor = rock.pos;
+      this.droneRock = rock;
       this.drones.sortieTime = 0;
       this.audio.beep(1320, 0.08, 0.05);
     }
@@ -987,7 +1163,11 @@ export class WeaponSystem {
       const rock = best;
       this.drones.target = { pos: rock.pos, radius: rock.scale, alive: () => rock.alive };
       this.droneAnchor = rock.pos;
-    } else this.droneAnchor = null;
+      this.droneRock = rock;
+    } else {
+      this.droneAnchor = null;
+      this.droneRock = null;
+    }
   }
 
   // ------------------------------------------------------------------ singularity

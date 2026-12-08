@@ -230,6 +230,7 @@ interface RockSnapshot {
   spin: number;
 }
 
+const VARIANTS = 5;
 const hpFor = (scale: number) => 40 * Math.pow(scale, 1.5);
 
 /** Instanced, tumbling rocky asteroids with baked displacement, that can be shot to pieces. */
@@ -252,73 +253,101 @@ export class AsteroidField {
   private readonly tmpV2 = new THREE.Vector3();
   private readonly tmpQi = new THREE.Quaternion();
   private nextId = 0;
-  private baseCount = 0;
+  private readonly baseCount: number[] = [];
   private stateDirty = true;
 
   constructor(opts: AsteroidFieldOptions) {
     const r = rng(opts.seed);
     this.material = rockMaterial();
-    const variants = 5;
-    const perVariant = Math.ceil(opts.count / variants);
-    // spare instances per variant for the pieces broken-up rocks split into
-    const spare = Math.ceil(perVariant * 0.9) + 24;
-    const cap = perVariant + spare;
-    for (let k = 0; k < variants; k++) {
-      const g = makeRockGeometry(opts.seed * 10 + k, 5);
+    // lay the field out first, then size the instanced meshes to it
+    const line = new THREE.Line3();
+    const closest = new THREE.Vector3();
+    type Spec = { pos: THREE.Vector3; scale: number; big: boolean; col: THREE.Color; mesh: number };
+    const specs: Spec[] = [];
+    const perMesh = new Array(VARIANTS * 2).fill(0);
+    for (let i = 0; i < opts.count; i++) {
+      const pos = new THREE.Vector3();
+      // rocks gather in clumps (a few dense swarms inside the box), not an even scatter
+      const clump = r() < 0.55;
+      for (let tries = 0; tries < 12; tries++) {
+        if (clump) {
+          const c = Math.floor(r() * 7);
+          const cr = rng(opts.seed * 31 + c);
+          const cx = opts.center.x + (cr() * 2 - 1) * opts.extent.x * 0.8;
+          const cy = opts.center.y + (cr() * 2 - 1) * opts.extent.y * 0.6;
+          const cz = opts.center.z + (cr() * 2 - 1) * opts.extent.z * 0.8;
+          const rad = 160 + cr() * 220;
+          const u = Math.cbrt(r());
+          const d = new THREE.Vector3(r() * 2 - 1, (r() * 2 - 1) * 0.6, r() * 2 - 1).normalize().multiplyScalar(rad * u);
+          pos.set(cx, cy, cz).add(d);
+        } else {
+          pos.set(
+            opts.center.x + (r() * 2 - 1) * opts.extent.x,
+            opts.center.y + (r() * 2 - 1) * opts.extent.y,
+            opts.center.z + (r() * 2 - 1) * opts.extent.z,
+          );
+        }
+        if (!opts.corridor) break;
+        line.set(opts.corridor.from, opts.corridor.to);
+        line.closestPointToPoint(pos, true, closest);
+        if (closest.distanceTo(pos) > opts.corridor.radius) break;
+      }
+      // a few monoliths, a population of boulders, many small rocks (power-law sizes)
+      const big = r() < 0.04;
+      const scale = big ? opts.maxScale * (1.6 + r() * 2.6) : opts.minScale + Math.pow(r(), 2.6) * (opts.maxScale - opts.minScale);
+      // real asteroids are dark (albedo ~0.05-0.25): carbonaceous, stony, metallic, and the odd icy one
+      const kind = r();
+      let col: THREE.Color;
+      if (kind < 0.55) col = opts.tint.clone().multiplyScalar(0.16 + r() * 0.08);
+      else if (kind < 0.85) col = opts.tint.clone().multiplyScalar(0.26 + r() * 0.1).multiply(this.tmpC.setRGB(1.06, 1.0, 0.92));
+      else if (kind < 0.94) col = new THREE.Color(0.42, 0.33, 0.27).multiplyScalar(0.8 + r() * 0.4);
+      else col = new THREE.Color(0.62, 0.7, 0.78).multiplyScalar(0.8 + r() * 0.3);
+      const mesh = this.meshFor(scale, Math.floor(r() * VARIANTS));
+      perMesh[mesh]++;
+      specs.push({ pos, scale, big, col, mesh });
+    }
+    for (let k = 0; k < VARIANTS * 2; k++) {
+      // big rocks get the fine mesh, small ones a lighter one (they are never seen up close for long)
+      const fine = k < VARIANTS;
+      const g = makeRockGeometry(opts.seed * 10 + (k % VARIANTS) + (fine ? 0 : 50), fine ? 4 : 3);
       g.computeBoundingBox();
       const bb = g.boundingBox!;
       this.halfExt.push(new THREE.Vector3().subVectors(bb.max, bb.min).multiplyScalar(0.5 * 0.93));
+      // spare instances for the pieces broken-up rocks split into
+      const base = perMesh[k];
+      const cap = base + Math.ceil(base * 0.9) + 30;
       this.state.push(addRockStateAttributes(g, cap));
       this.geos.push(g);
       const im = new THREE.InstancedMesh(g, this.material, cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false;
       // only draw the slots in use (spares are taken from the bottom up)
-      im.count = perVariant;
-      this.baseCount = perVariant;
+      im.count = base;
+      this.baseCount.push(base);
       this.meshes.push(im);
       this.group.add(im);
       const fl: number[] = [];
-      for (let j = cap - 1; j >= perVariant; j--) fl.push(j);
+      for (let j = cap - 1; j >= base; j--) fl.push(j);
       this.free.push(fl);
-      // spare slots start hidden
       this.tmpM.makeScale(0, 0, 0);
-      for (let j = perVariant; j < cap; j++) im.setMatrixAt(j, this.tmpM);
+      for (let j = base; j < cap; j++) im.setMatrixAt(j, this.tmpM);
     }
-    const line = new THREE.Line3();
-    const closest = new THREE.Vector3();
-    for (let i = 0; i < perVariant * variants; i++) {
-      const mesh = i % variants;
-      const index = Math.floor(i / variants);
-      const pos = new THREE.Vector3();
-      for (let tries = 0; tries < 12; tries++) {
-        pos.set(
-          opts.center.x + (r() * 2 - 1) * opts.extent.x,
-          opts.center.y + (r() * 2 - 1) * opts.extent.y,
-          opts.center.z + (r() * 2 - 1) * opts.extent.z,
-        );
-        if (!opts.corridor) break;
-        line.set(opts.corridor.from, opts.corridor.to);
-        line.closestPointToPoint(pos, true, closest);
-        if (closest.distanceTo(pos) > opts.corridor.radius) break;
-      }
-      // a few monoliths, a population of boulders, few small rocks (power-law sizes)
-      const big = r() < 0.05;
-      const scale = big ? opts.maxScale * (1.6 + r() * 2.6) : opts.minScale + Math.pow(r(), 2.2) * (opts.maxScale - opts.minScale);
-      // real asteroids are dark (albedo ~0.05-0.25): carbonaceous, stony and the odd metallic one
-      const kind = r();
-      const shade = kind < 0.6 ? 0.16 + r() * 0.08 : kind < 0.92 ? 0.26 + r() * 0.1 : 0.36 + r() * 0.08;
-      const col = opts.tint.clone().multiplyScalar(shade);
-      if (kind >= 0.6 && kind < 0.92) col.multiply(this.tmpC.setRGB(1.06, 1.0, 0.92));
-      const rock = this.makeRock(mesh, index, pos, scale, col, true);
+    const next = new Array(VARIANTS * 2).fill(0);
+    for (const sp of specs) {
+      const rock = this.makeRock(sp.mesh, next[sp.mesh]++, sp.pos, sp.scale, sp.col, true);
       rock.quat.setFromEuler(new THREE.Euler(r() * 6.28, r() * 6.28, r() * 6.28));
       rock.axis.set(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
-      rock.spin = (r() - 0.5) * (big ? 0.05 : 0.5);
-      rock.drift.set(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(big ? 0.5 : 3);
-      this.snapshot.push({ rock, pos: pos.clone(), quat: rock.quat.clone(), drift: rock.drift.clone(), spin: rock.spin });
+      rock.spin = (r() - 0.5) * (sp.big ? 0.05 : 0.5);
+      rock.drift.set(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(sp.big ? 0.5 : 3);
+      this.snapshot.push({ rock, pos: sp.pos.clone(), quat: rock.quat.clone(), drift: rock.drift.clone(), spin: rock.spin });
     }
     for (const m of this.meshes) if (m.instanceColor) m.instanceColor.needsUpdate = true;
     this.update(0);
+  }
+
+  /** Fine meshes for rocks big enough to fill the screen, light ones for the rest. */
+  private meshFor(scale: number, variant: number): number {
+    return (scale >= 3.5 ? 0 : VARIANTS) + (variant % VARIANTS);
   }
 
   private makeRock(mesh: number, index: number, pos: THREE.Vector3, scale: number, color: THREE.Color, original: boolean): Rock {
@@ -504,12 +533,12 @@ export class AsteroidField {
       const pl = pushDir.length();
       if (pl > 1e-4) pushDir.multiplyScalar(1 / pl);
       for (let i = 0; i < n; i++) {
-        const mesh = (rock.mesh + i + 1) % this.meshes.length;
+        const sc = rock.scale * (0.36 + Math.random() * 0.2);
+        const mesh = this.meshFor(sc, rock.mesh + i + 1);
         const slot = this.free[mesh].pop();
         if (slot === undefined) continue;
         this.meshes[mesh].count = Math.max(this.meshes[mesh].count, slot + 1);
         const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
-        const sc = rock.scale * (0.36 + Math.random() * 0.2);
         const child = this.makeRock(mesh, slot, rock.pos.clone().addScaledVector(dir, rock.scale * 0.45), sc, rock.color, false);
         child.quat.setFromEuler(new THREE.Euler(Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3));
         child.axis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
@@ -558,7 +587,7 @@ export class AsteroidField {
       this.writeState(r);
     }
     for (let k = 0; k < this.meshes.length; k++) {
-      this.meshes[k].count = this.baseCount;
+      this.meshes[k].count = this.baseCount[k];
       this.free[k].sort((a, b) => b - a);
     }
     this.update(0);

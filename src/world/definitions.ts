@@ -71,7 +71,7 @@ export const ORIGIN: UniverseDefinition = {
     },
   ],
   asteroids: {
-    count: 380,
+    count: 950,
     center: V(120, 20, -1700),
     extent: V(1300, 450, 1500),
     tint: C(1.0, 0.97, 0.93),
@@ -162,7 +162,7 @@ export const DESTINATION: UniverseDefinition = {
     dust: C(0.9, 0.35, 0.25),
   },
   asteroids: {
-    count: 300,
+    count: 800,
     center: V(0, -120, -2200),
     extent: V(2000, 600, 1500),
     tint: C(1.08, 0.94, 0.84),

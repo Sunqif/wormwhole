@@ -253,6 +253,11 @@ export class Universe {
     this.nebulaDensity = d;
     this.sky.setDensity(d);
     this.nebula.setDensity(d);
+    // at zero, space is simply black: only stars and solid bodies show
+    const glow = d > 0.01;
+    this.sky.mesh.visible = glow;
+    this.nebula.group.visible = glow;
+    this.dustClouds.group.visible = glow;
   }
 
   get nebulaDensityValue(): number {

@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS: DirectorSettings = {
   shipSpeed: 1,
   cameraDistance: 1,
   fxIntensity: 1,
-  nebulaDensity: 1,
+  nebulaDensity: 0,
   renderScale: 1,
 };
 
@@ -26,7 +26,12 @@ const STORAGE_KEY = 'project-wormhole.director.v1';
 export function loadSettings(): DirectorSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<DirectorSettings>) };
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<DirectorSettings> & { v?: number };
+      // v2: space defaults to black; older saves keep everything but the nebula setting
+      if ((saved.v ?? 1) < 2) delete saved.nebulaDensity;
+      return { ...DEFAULT_SETTINGS, ...saved };
+    }
   } catch {
     /* storage unavailable */
   }
@@ -35,7 +40,7 @@ export function loadSettings(): DirectorSettings {
 
 function saveSettings(s: DirectorSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...s, v: 2 }));
   } catch {
     /* ignore */
   }

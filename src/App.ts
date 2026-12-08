@@ -10,6 +10,7 @@ import { Ship } from './ship/Ship';
 import { FlightController, DriveTier, TIERS } from './ship/FlightController';
 import { Wormhole } from './wormhole/Wormhole';
 import { WarpStreaks } from './wormhole/WarpStreaks';
+import { WarpFlyby } from './world/WarpFlyby';
 import { PostFX } from './post/PostFX';
 import { WarpSequence, lookQuat, APPROACH_DISTANCE, type SequenceHost } from './sequence/WarpSequence';
 import { Phase, PHASE_LABELS } from './sequence/PhaseTimeline';
@@ -54,6 +55,7 @@ export class App implements SequenceHost {
   private wormhole!: Wormhole;
   private dust!: SpaceDust;
   private warpStreaks!: WarpStreaks;
+  private flyby!: WarpFlyby;
   private warpFactor = 0;
   private readonly bufSize = new THREE.Vector2();
   private sequence!: WarpSequence;
@@ -130,6 +132,8 @@ export class App implements SequenceHost {
       this.wormhole = new Wormhole();
       this.dust = new SpaceDust();
       this.warpStreaks = new WarpStreaks();
+      this.flyby = new WarpFlyby();
+      this.fg.add(this.flyby.near);
 
       this.fg.add(this.hemi, this.sun, this.sun.target, this.ship.group, this.ship.exhaust.mesh, this.wormhole.group, this.dust.mesh, this.warpStreaks.mesh);
       this.fg.add(this.beamLight, this.beamLight.target);
@@ -184,6 +188,7 @@ export class App implements SequenceHost {
     // their buffers - on the frame they first appear: the hitch when the drive starts charging.
     // Show everything for the warm-up, then restore.
     const hidden: THREE.Object3D[] = [];
+    this.flyby.warm(true);
     for (const scene of [this.origin.bgScene, this.destination.bgScene, this.fg, this.destination.fgGroup, this.origin.fgGroup]) {
       scene.traverse((o) => {
         if (!o.visible) {
@@ -211,6 +216,7 @@ export class App implements SequenceHost {
     this.post.render(0);
     this.setTransitMode(false);
     for (const o of hidden) o.visible = false;
+    this.flyby.warm(false);
     this.origin.capture(r, this.pmrem);
     this.destination.capture(r, this.pmrem);
     this.fg.environment = this.active.envMap;
@@ -344,6 +350,8 @@ export class App implements SequenceHost {
     this.weapons?.setUniverse(u);
     this.fg.environment = u.envMap;
     this.post.scenePass.bgScene = u.bgScene;
+    u.bgScene.add(this.flyby.far);
+    this.flyby.setSun(u.sunDirection);
     const other = u === this.origin ? this.destination : this.origin;
     this.post.scenePass.setCubeMaps(u.cubeTarget.texture, other.cubeTarget.texture);
     this.sun.position.copy(u.sunDirection).multiplyScalar(1000);
@@ -485,6 +493,7 @@ export class App implements SequenceHost {
 
   private resetScene(): void {
     this.sequence.stop();
+    this.flyby?.clear();
     this.demo = false;
     this.hud?.setDemoActive(false);
     this.audio.resetLayers();
@@ -902,6 +911,9 @@ export class App implements SequenceHost {
     // at full warp thin the field out: the streaming sky itself carries the motion, the streaks
     // are only the nearest stars whipping past, not a wall of white dashes
     const density = lerp(1, fx.inTransit ? 0.45 : 0.75, smoothstep(0.6, 1, wf));
+    // the warp frame: worlds, gas banks and rubble streaming past at curvature speed
+    const flyOn = this.state === 'playing' || this.state === 'paused' ? wd : 0;
+    this.flyby.update(dt, flyOn, 9000 + v * 6, this.engine.camera.position, this.ship.forward);
     this.engine.renderer.getDrawingBufferSize(this.bufSize);
     this.warpStreaks.update(dt, vis * lerp(1, 0.8, smoothstep(0.6, 1, wf)) * (1 + fx.surge * 0.4), speed, 0.04 + fx.surge * 0.02, twist, density, this.bufSize.x, this.bufSize.y, this.engine.pixelRatio);
     // the sky streams faster the harder the drive pushes
@@ -948,7 +960,9 @@ export class App implements SequenceHost {
     const bloomTarget = 0.42 * k * (1 - heavy);
     this.post.bloom.strength += (bloomTarget - this.post.bloom.strength) * 0.08;
     u.uAberration.value = fx.aberration * k;
-    u.uRadialBlur.value = fx.radialBlur * Math.min(1.4, k);
+    // free-flight warp: the streaming scenery blurs toward the vanishing point, edges fringe
+    const wdPost = this.sequence.active || this.state === 'menu' ? 0 : smoothstep(2.15, 2.9, this.flight.tierBlend) * smoothstep(800, 3000, this.ship.velocity.length());
+    u.uRadialBlur.value = Math.max(fx.radialBlur, wdPost * 0.3) * Math.min(1.4, k);
     u.uFlash.value = fx.flash;
     const cf = this.weapons.fx;
     if (cf.flash > fx.flash) {
@@ -956,6 +970,7 @@ export class App implements SequenceHost {
       u.uFlashColor.value.copy(cf.flashColor);
     } else u.uFlashColor.value.setRGB(1, 1, 1);
     u.uAberration.value += cf.aberration;
+    u.uAberration.value += wdPost * 0.0025 * k;
     u.uFade.value = fx.fade;
     u.uWarpTint.value = fx.warpTint * k;
     // Space compression at light speed (relativistic aberration): the sky squeezes toward the
@@ -969,8 +984,8 @@ export class App implements SequenceHost {
       // a hint of it at high speed in free flight; the warp drive squeezes the sky properly
       const wd = smoothstep(2.15, 2.9, this.flight.tierBlend);
       const v = this.ship.velocity.length();
-      L.beta = Math.max(0.35 * this.warpFactor, wd * (0.16 + 0.2 * smoothstep(1500, 6000, v))) * kb;
-      L.smear = wd * 0.2;
+      L.beta = Math.max(0.35 * this.warpFactor, wd * (0.24 + 0.26 * smoothstep(1500, 6000, v))) * kb;
+      L.smear = wd * 0.3;
     }
     L.velDir.copy(this.ship.forward);
     const kf = Math.min(1.3, k);
@@ -1187,6 +1202,7 @@ export class App implements SequenceHost {
     this.weapons.dispose();
     this.wormhole.dispose();
     this.dust.dispose();
+    this.flyby.dispose();
     this.warpStreaks.dispose();
     this.pmrem.dispose();
     this.input.dispose();

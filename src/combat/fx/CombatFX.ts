@@ -43,6 +43,8 @@ export class CombatFX {
   readonly waves = new Shockwaves(24);
   readonly debris = new Debris();
   private readonly lights: FlashLight[] = [];
+  /** delayed secondary blasts */
+  private readonly later: { t: number; run: () => void }[] = [];
   private nextLight = 0;
   /** screen reactions, consumed by the app each frame */
   shake = 0;
@@ -90,6 +92,34 @@ export class CombatFX {
   }
 
   // ------------------------------------------------------------------ building blocks
+
+  /** A glowing line segment that stays where it was drawn and fades (trails). */
+  segment(a: THREE.Vector3, b: THREE.Vector3, width: number, c0: THREE.Color, c1: THREE.Color, life: number, alpha = 1): void {
+    this.glow.emit({ x: b.x, y: b.y, z: b.z, vx: b.x - a.x, vy: b.y - a.y, vz: b.z - a.z, life, size: width, size1: width * 1.8, r: c0.r, g: c0.g, b: c0.b, r1: c1.r, g1: c1.g, b1: c1.b, alpha, kind: PK.Line, stretch: 1, drag: -1, fadeIn: 0.001, spin: 0 });
+  }
+
+  /** Run something a little later (secondary blasts). */
+  after(seconds: number, run: () => void): void {
+    this.later.push({ t: seconds, run });
+  }
+
+  /** A flat ring of fire racing outward from a blast, in a random plane. */
+  plasmaRing(p: THREE.Vector3, n: number, speed: number, size: number, color: THREE.Color, base?: THREE.Vector3, normal?: THREE.Vector3): void {
+    const nrm = normal ? _w.copy(normal) : dirIn(_w, null, 1);
+    const a = _v.set(1, 0, 0);
+    if (Math.abs(nrm.x) > 0.9) a.set(0, 1, 0);
+    const u = new THREE.Vector3().crossVectors(nrm, a).normalize();
+    const v = new THREE.Vector3().crossVectors(nrm, u);
+    for (let i = 0; i < n; i++) {
+      const ang = (i / n) * Math.PI * 2 + Math.random() * 0.1;
+      const sp = speed * rnd(0.85, 1.1);
+      let vx = (Math.cos(ang) * u.x + Math.sin(ang) * v.x) * sp;
+      let vy = (Math.cos(ang) * u.y + Math.sin(ang) * v.y) * sp;
+      let vz = (Math.cos(ang) * u.z + Math.sin(ang) * v.z) * sp;
+      if (base) { vx += base.x; vy += base.y; vz += base.z; }
+      this.glow.emit({ x: p.x, y: p.y, z: p.z, vx, vy, vz, life: rnd(0.5, 0.8), size: size * rnd(0.6, 1), size1: size * 2.2, r: color.r, g: color.g, b: color.b, r1: color.r * 0.3, g1: color.g * 0.1, b1: color.b * 0.4, kind: PK.Fire, drag: 1.6, fadeIn: 0.02 });
+    }
+  }
 
   sparks(p: THREE.Vector3, n: number, axis: THREE.Vector3 | null, spread: number, speed: number, color: THREE.Color, life = 0.5, base?: THREE.Vector3): void {
     for (let i = 0; i < n; i++) {
@@ -165,6 +195,22 @@ export class CombatFX {
     this.waves.spawn(p, size * 3.2, 0.8, _c.setRGB(col.r * 0.9, col.g * 0.8, col.b * 0.8), opts.normal ?? null);
     this.light(p, _c.setRGB(1, 0.6, 0.3), size * 3, 0.7 + size * 0.02);
     this.kick(p, size, opts.shake ?? Math.min(1.4, 0.2 + size * 0.04), Math.min(0.5, size * 0.012), _c.setRGB(1, 0.75, 0.5));
+    // a flat ring of plasma, then a ripple of smaller blasts going off around the first
+    this.plasmaRing(p, Math.round(30 + size * 2), size * 4.5, size * 0.35, _c.setRGB(col.r * 3, col.g * 2.4, col.b * 3.2), base);
+    if (size >= 8) {
+      const at = p.clone();
+      const bv = base ? base.clone() : null;
+      const k = size >= 14 ? 4 : 2;
+      for (let i = 0; i < k; i++) {
+        this.after(rnd(0.08, 0.45), () => {
+          const q = dirIn(new THREE.Vector3(), null, 1).multiplyScalar(size * rnd(0.6, 1.3)).add(at);
+          const ss = size * rnd(0.25, 0.4);
+          this.glare(q, ss * 3, _c.setRGB(4, 2.6, 1.2), 0.12);
+          this.fireball(q, 8, ss, ss * 2.4, 0.8, bv ?? undefined);
+          this.sparks(q, 14, null, 1, ss * 16, _c.setRGB(3.5, 2.2, 1), 0.7, bv ?? undefined);
+        });
+      }
+    }
   }
 
   /** A rock finished off: it bursts, throwing glowing fragments and a cloud of its own dust. */
@@ -180,6 +226,7 @@ export class CombatFX {
     if (pushN.lengthSq() > 1e-6) pushN.normalize();
     this.chunks(b.pos, Math.round(10 + s * 3.5), Math.max(0.25, s * 0.16), 18 + s * 3.5, 1.2, b.color, pushN.lengthSq() > 0.5 ? pushN.clone() : null, b.velocity);
     this.waves.spawn(b.pos, s * 3.6, 0.9, _c.setRGB(0.9, 0.7, 0.5), null);
+    this.plasmaRing(b.pos, Math.round(24 + s * 2), 12 + s * 4 * violent, 0.6 + s * 0.22, _c.setRGB(3, 1.6, 0.6), b.velocity);
     this.light(b.pos, _c.setRGB(1, 0.62, 0.32), s * 4, 0.9);
     this.kick(b.pos, s, Math.min(1.5, 0.25 + s * 0.05), Math.min(0.45, s * 0.02), _c.setRGB(1, 0.8, 0.55));
   }
@@ -207,6 +254,14 @@ export class CombatFX {
     this.smoke.update(dt, time);
     this.debris.update(dt, this.glow, this.smoke);
     this.waves.update(dt, camera);
+    for (let i = this.later.length - 1; i >= 0; i--) {
+      const e = this.later[i];
+      e.t -= dt;
+      if (e.t <= 0) {
+        this.later.splice(i, 1);
+        e.run();
+      }
+    }
     for (const l of this.lights) {
       l.age += dt;
       const t = l.age / l.life;
@@ -225,6 +280,7 @@ export class CombatFX {
   }
 
   clear(): void {
+    this.later.length = 0;
     this.glow.clear();
     this.smoke.clear();
     this.debris.clear();

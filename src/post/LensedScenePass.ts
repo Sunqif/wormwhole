@@ -281,7 +281,7 @@ const LENS_FRAG = /* glsl */ `
     float k = uWake / Rm;
     d = normalize(d + acc * k * 0.05);
     // stretched space: the light coming through it is red-shifted
-    return vec3(1.0, 0.62, 0.42) * glow * k * 0.08;
+    return vec3(1.0, 0.62, 0.42) * glow * k * 0.025;
   }
 
   // ray segment [t0, t1] inside the scaled ellipsoid |S| < R (S0, Sd: the ray in scaled space)
@@ -308,7 +308,7 @@ const LENS_FRAG = /* glsl */ `
     // rings round the flight axis: crowding in toward the nose ahead, opening out behind
     float ph = c > 0.0 ? sqrt(1.0 - c) * 11.0 + uFlowTime * 1.3 : (1.0 + c) * (1.0 + c) * 4.5 - uFlowTime * 0.9;
     float sn = 0.5 + 0.5 * sin(ph * 6.2831853);
-    float rip = 0.25 + 0.75 * sn * sn * sn;
+    float rip = 0.78 + 0.22 * sn * sn * sn;
     vec3 nrm = normalize(v * (x / (Lz * Lz)) + rp / (Rr * Rr) + vec3(1e-6));
     push -= nrm * theta * rip * t;
     blue += max(theta, 0.0) * rip * t;
@@ -379,8 +379,8 @@ const LENS_FRAG = /* glsl */ `
     rm = rm * rm * rm;
     float fb = blue / max(blue + red, 1e-4);
     vec3 rimCol = mix(vec3(1.2, 0.5, 0.28), vec3(0.4, 0.75, 1.4), fb);
-    vec3 col = vec3(0.35, 0.68, 1.35) * blue * 0.11 + vec3(1.25, 0.5, 0.22) * red * 0.09 + vec3(0.75, 0.42, 1.3) * ring * 0.02 * sw;
-    return col * k * Rr + rimCol * min(rm * 0.25, 0.8) * uDrive;
+    vec3 col = vec3(0.35, 0.68, 1.35) * blue * 0.025 + vec3(1.25, 0.5, 0.22) * red * 0.02 + vec3(0.75, 0.42, 1.3) * ring * 0.005 * sw;
+    return col * k * Rr + rimCol * min(rm * 0.1, 0.3) * uDrive;
   }
 
   // A small artificial black hole (the singularity weapon): light passing it is bent round toward
