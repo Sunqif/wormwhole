@@ -17,6 +17,7 @@ import { bi } from './ui/fonts';
 import { AudioEngine } from './audio/AudioEngine';
 import { HUD } from './ui/HUD';
 import { FlightInstruments } from './ui/FlightInstruments';
+import { VirtualCursor } from './ui/VirtualCursor';
 import { Director, loadSettings, DEFAULT_SETTINGS, type DirectorSettings } from './ui/Director';
 import { StartScreen, PauseScreen } from './ui/Menus';
 import { NavMap } from './ui/NavMap';
@@ -57,6 +58,7 @@ export class App implements SequenceHost {
   private readonly audio = new AudioEngine();
   private hud!: HUD;
   private instruments!: FlightInstruments;
+  private cursor!: VirtualCursor;
   private director!: Director;
   private startScreen!: StartScreen;
   private pauseScreen!: PauseScreen;
@@ -213,6 +215,7 @@ export class App implements SequenceHost {
   private buildUI(): void {
     const body = document.body;
     this.instruments = new FlightInstruments(body);
+    this.cursor = new VirtualCursor(body, this.engine.canvas);
     this.hud = new HUD(body);
     this.director = new Director(body, this.settings);
     this.pauseScreen = new PauseScreen(body);
@@ -1032,6 +1035,7 @@ export class App implements SequenceHost {
     const right = this.tmp.set(1, 0, 0).applyQuaternion(s.group.quaternion);
     const up = this.tmp2.set(0, 1, 0).applyQuaternion(s.group.quaternion);
     const roll = Math.atan2(right.y, up.y) + s.bank * 0.5;
+    this.cursor.update(f.dt, this.state === 'playing' && !cinematic);
     this.instruments.draw({
       heading,
       pitch,
@@ -1090,6 +1094,7 @@ export class App implements SequenceHost {
     this.origin.dispose();
     this.destination.dispose();
     this.ship.dispose();
+    this.cursor.dispose();
     this.wormhole.dispose();
     this.dust.dispose();
     this.warpStreaks.dispose();

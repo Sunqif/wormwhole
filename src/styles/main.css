@@ -455,3 +455,10 @@ canvas.radar.hidden { opacity: 0; }
 .navmap-help kbd { font-family: var(--font-mono); font-size: 10.5px; color: var(--accent); margin-left: 14px; }
 .navmap-help .en { display: none; }
 @media (max-width: 1100px) { canvas.radar { width: 140px; height: 140px; } }
+
+/* stand-in for the mouse cursor while the pointer is locked in manual flight */
+.mouse-cross { position: fixed; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; pointer-events: none; z-index: 6; opacity: 0; transition: opacity 0.2s; }
+.mouse-cross.show { opacity: 0.9; }
+.mouse-cross::before, .mouse-cross::after { content: ''; position: absolute; background: rgba(230, 242, 255, 0.95); box-shadow: 0 0 2px rgba(0, 0, 0, 0.8); }
+.mouse-cross::before { left: 10px; top: 0; width: 2px; height: 22px; }
+.mouse-cross::after { left: 0; top: 10px; width: 22px; height: 2px; }
