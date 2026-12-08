@@ -889,11 +889,15 @@ export class App implements SequenceHost {
     L.spectral = fx.spectral * kf;
     // the warp bubble sits around the nose: its front cap curves out ahead of the ship
     const wdFree = this.sequence.active || this.state === 'menu' ? 0 : smoothstep(2.15, 2.9, this.flight.tierBlend);
-    L.bubble = Math.max(fx.bubble, wdFree * 0.85) * kf;
+    L.bubble = Math.max(fx.bubble, wdFree * 0.4) * kf;
+    // the Alcubierre bubble around the whole ship: contracting ahead, expanding behind
+    L.drive = wdFree * kf;
+    L.drivePos.copy(this.ship.group.position);
+    L.driveSize.set(13.5, 8.5);
     // behind the tail the drive stretches space out: the wake of the curvature drive
     L.wake = Math.max(wdFree, fx.inTransit ? fx.bubble * 0.45 : 0) * kf;
     L.wakeLength = 70;
-    L.wakePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, -7.2);
+    L.wakePos.copy(this.ship.group.position).addScaledVector(this.ship.forward, -8);
     // a sheath of compressed space hugging the nose (tip 7.4 ahead of the centre) and running back
     // along the forward hull
     L.bubbleRadius = 10;

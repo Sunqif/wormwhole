@@ -47,6 +47,11 @@ export interface LensParams {
   /** Where the wake starts (just behind the tail). */
   wakePos: THREE.Vector3;
   wakeLength: number;
+  /** 0..1 strength of the Alcubierre bubble around the ship (warp drive tier). */
+  drive: number;
+  /** Bubble centre (world) and [half-length along the flight axis, radius]. */
+  drivePos: THREE.Vector3;
+  driveSize: THREE.Vector2;
 }
 
 const LENS_FRAG = /* glsl */ `
@@ -63,6 +68,9 @@ const LENS_FRAG = /* glsl */ `
   uniform vec3 uBubblePos;
   uniform float uWake, uWakeL;
   uniform vec3 uWakePos;
+  uniform float uDrive;
+  uniform vec3 uDrivePos;
+  uniform vec2 uDriveSize;
   uniform vec3 uVelDir;
   uniform vec3 uColorA, uColorB;
   varying vec2 vUv;
@@ -268,8 +276,75 @@ const LENS_FRAG = /* glsl */ `
       glow += f * crest * smoothstep(0.2, 0.9, rho / R);
     }
     float k = uWake / Rm;
-    d = normalize(d + acc * k * 0.032);
-    return vec3(0.5, 0.72, 1.0) * glow * k * 0.06;
+    d = normalize(d + acc * k * 0.05);
+    // stretched space: the light coming through it is red-shifted
+    return vec3(1.0, 0.62, 0.42) * glow * k * 0.08;
+  }
+
+  // The warp bubble itself, after the Alcubierre metric. The ship rides in a flat pocket of space
+  // whose wall is an ellipsoid (half-length uDriveSize.x along the flight axis, radius .y). The
+  // expansion of space is theta = v (x / r) df/dr: it lives on the wall, is negative ahead of
+  // the ship (space contracts), positive behind (space expands) and zero beside it. Light seen
+  // through the wall ahead is drawn in toward the axis, with ripples converging on the ship and
+  // crowding together, blue-shifted; behind it is pushed out, ripples streaming away and
+  // spreading apart, red-shifted. The exotic energy that holds the bubble open sits in a ring
+  // around its equator (energy density ~ -(rho/r)^2 (df/dr)^2), seen as a violet shimmer.
+  vec3 warpDrive(inout vec3 d) {
+    vec3 v = uVelDir;
+    vec3 o = uCamPos - uDrivePos;
+    float Lz = uDriveSize.x;
+    float Rr = uDriveSize.y;
+    float rB = max(Lz, Rr) * 1.5;
+    float bb = dot(o, d);
+    float h = bb * bb - (dot(o, o) - rB * rB);
+    if (h < 0.0) return vec3(0.0);
+    float sh = sqrt(h);
+    float tn = max(-bb - sh, 0.0);
+    float tf = -bb + sh;
+    if (tf <= tn) return vec3(0.0);
+    const int N = 40;
+    float dt = (tf - tn) / float(N);
+    vec3 push = vec3(0.0);
+    float blue = 0.0;
+    float red = 0.0;
+    float ring = 0.0;
+    vec3 ringN = vec3(0.0);
+    for (int i = 0; i < N; i++) {
+      vec3 P = o + d * (tn + (float(i) + 0.5) * dt);
+      float x = dot(P, v);
+      vec3 rp = P - v * x;
+      float rho = length(rp);
+      float r = length(vec2(x / Lz, rho / Rr));
+      if (r > 1.45) continue;
+      float wall = exp(-pow((r - 1.0) / 0.17, 2.0));
+      float c = x / (Lz * max(r, 1e-3));
+      float theta = c * wall;
+      // ahead the crests run inward and crowd together; behind they run out and spread apart
+      float ph = c > 0.0 ? r * 9.0 + uFlowTime * 4.0 : log(r + 0.25) * 7.0 - uFlowTime * 3.2;
+      float rip = 0.55 + 0.45 * sin(ph * 6.2831853);
+      vec3 nrm = normalize(v * (x / (Lz * Lz)) + rp / (Rr * Rr) + vec3(1e-6));
+      push -= nrm * theta * rip * dt;
+      blue += max(theta, 0.0) * rip * dt;
+      red += max(-theta, 0.0) * rip * dt;
+      float s2 = clamp(1.0 - c * c, 0.0, 1.0);
+      float e = s2 * s2 * s2 * s2 * wall * wall;
+      ring += e * dt;
+      ringN += rp / max(rho, 1e-3) * e * dt;
+    }
+    float k = uDrive / Rr;
+    vec3 dIn = d;
+    // the exotic ring bends light too, outward from the axis, with a shimmer running round it
+    float sw = 0.7 + 0.3 * sin(uFlowTime * 5.0 + dot(ringN, vec3(3.1, 1.7, 2.3)));
+    vec3 off = (push * 0.11 + ringN * 0.05 * sw) * k;
+    d = normalize(dIn + off);
+    float dz = clamp(length(off) * 18.0, 0.0, 1.0) * uDrive;
+    if (dz > gDisp) {
+      gDisp = dz;
+      gDispR = normalize(dIn + off * 0.6);
+      gDispB = normalize(dIn + off * 1.5);
+    }
+    vec3 col = vec3(0.45, 0.7, 1.25) * blue * 0.04 + vec3(1.15, 0.55, 0.3) * red * 0.032 + vec3(0.75, 0.45, 1.3) * ring * 0.014 * sw;
+    return col * k * Rr;
   }
 
   void main() {
@@ -286,6 +361,7 @@ const LENS_FRAG = /* glsl */ `
     vec3 d0 = d;
     if (uBeta > 0.001 && uBubble > 0.001) shell = warpBubble(d);
     if (uWake > 0.001) shell += warpWake(d);
+    if (uDrive > 0.001) shell += warpDrive(d);
     bool bent = dot(d, d0) < 0.9999999;
 
     vec3 tint = vec3(1.0);
@@ -447,6 +523,9 @@ export class LensedScenePass extends Pass {
       wake: 0,
       wakePos: new THREE.Vector3(),
       wakeLength: 60,
+      drive: 0,
+      drivePos: new THREE.Vector3(),
+      driveSize: new THREE.Vector2(13, 8),
     };
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
@@ -484,6 +563,9 @@ export class LensedScenePass extends Pass {
         uWake: { value: 0 },
         uWakeL: { value: 60 },
         uWakePos: { value: new THREE.Vector3() },
+        uDrive: { value: 0 },
+        uDrivePos: { value: new THREE.Vector3() },
+        uDriveSize: { value: new THREE.Vector2(13, 8) },
         uColorA: { value: this.params.colorA },
         uColorB: { value: this.params.colorB },
       },
@@ -552,6 +634,9 @@ export class LensedScenePass extends Pass {
     u.uWake.value = Math.min(1.5, Math.max(0, p.wake));
     u.uWakeL.value = p.wakeLength;
     u.uWakePos.value.copy(p.wakePos);
+    u.uDrive.value = Math.min(1.5, Math.max(0, p.drive));
+    u.uDrivePos.value.copy(p.drivePos);
+    u.uDriveSize.value.copy(p.driveSize);
 
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.clear(true, true, false);
