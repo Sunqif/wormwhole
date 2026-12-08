@@ -462,3 +462,42 @@ canvas.radar.hidden { opacity: 0; }
 .mouse-cross::before, .mouse-cross::after { content: ''; position: absolute; background: rgba(230, 242, 255, 0.95); box-shadow: 0 0 2px rgba(0, 0, 0, 0.8); }
 .mouse-cross::before { left: 10px; top: 0; width: 2px; height: 22px; }
 .mouse-cross::after { left: 0; top: 10px; width: 22px; height: 2px; }
+
+/* ---- weapons */
+.weapon-hud { position: absolute; inset: 0; pointer-events: none; transition: opacity 0.4s; }
+.weapon-hud.off { opacity: 0; }
+.hud.cinematic .weapon-hud { opacity: 0; }
+.weapons { position: absolute; left: 50%; bottom: 50px; transform: translateX(-50%); display: flex; gap: 5px; align-items: stretch; }
+.w-slot { position: relative; width: 80px; padding: 4px 7px 6px; border: 1px solid rgba(var(--accent-rgb), 0.2); background: linear-gradient(180deg, rgba(4, 9, 16, 0.45), rgba(4, 9, 16, 0.15)); color: var(--dim); transition: border-color 0.2s, background 0.2s, color 0.2s, transform 0.2s; }
+.w-slot.active { border-color: var(--accent); color: #fff; background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-rgb), 0.05)); box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.25), inset 0 0 12px rgba(var(--accent-rgb), 0.12); transform: translateY(-4px); }
+.w-slot.dim .w-val { color: #ff9a6a; }
+.w-slot.warn .w-bar > i { background: linear-gradient(90deg, rgba(255, 120, 80, 0.4), #ff8a5a); box-shadow: 0 0 8px rgba(255, 120, 80, 0.7); }
+.w-key { position: absolute; top: 4px; right: 6px; font-family: var(--font-mono); font-size: 10px; color: var(--accent); opacity: 0.8; }
+.w-name { display: block; line-height: 1.15; }
+.w-name b { display: block; font-weight: 600; font-size: 12px; letter-spacing: 0.04em; white-space: nowrap; }
+.w-name small { display: block; font-family: var(--font-display); font-size: 7px; letter-spacing: 0.12em; opacity: 0.6; white-space: nowrap; overflow: hidden; }
+.w-val { display: block; font-family: var(--font-mono); font-size: 10px; margin-top: 3px; color: var(--accent); white-space: nowrap; }
+.w-bar { margin-top: 4px; height: 3px; position: relative; background: rgba(255, 255, 255, 0.06); }
+.w-bar > i { position: absolute; inset: 0 auto 0 0; width: 0; background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.35), var(--accent)); box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.6); }
+.w-help { display: none; align-self: center; margin-left: 10px; font-size: 11px; letter-spacing: 0.08em; color: var(--dim); white-space: nowrap; }
+.w-help kbd { font-family: var(--font-mono); font-size: 10px; color: var(--accent); border: 1px solid var(--line); padding: 0 5px; margin: 0 3px 0 6px; }
+.lock { position: absolute; left: 0; top: 0; width: 40px; height: 40px; opacity: 0; transition: opacity 0.15s, width 0.12s, height 0.12s, margin 0.12s; --lc: 255, 150, 90; }
+.lock.planet { --lc: 255, 200, 120; }
+.lock .lk { position: absolute; width: 12px; height: 12px; border-color: rgba(var(--lc), 0.95); border-style: solid; filter: drop-shadow(0 0 4px rgba(var(--lc), 0.8)); }
+.lock .lk.tl { left: 0; top: 0; border-width: 2px 0 0 2px; }
+.lock .lk.tr { right: 0; top: 0; border-width: 2px 2px 0 0; }
+.lock .lk.bl { left: 0; bottom: 0; border-width: 0 0 2px 2px; }
+.lock .lk.br { right: 0; bottom: 0; border-width: 0 2px 2px 0; }
+.lock-tag { position: absolute; left: 100%; top: 0; margin-left: 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; color: rgb(var(--lc)); white-space: nowrap; text-shadow: 0 0 6px rgba(0, 0, 0, 0.9); }
+.lock-hp { position: absolute; left: 100%; top: 16px; margin-left: 10px; width: 70px; height: 3px; background: rgba(255, 255, 255, 0.1); }
+.lock-hp > i { position: absolute; inset: 0 auto 0 0; background: rgb(var(--lc)); box-shadow: 0 0 6px rgba(var(--lc), 0.8); }
+.hitmark { position: absolute; left: 0; top: 0; width: 0; height: 0; opacity: 0; }
+.hitmark i { position: absolute; left: -1px; top: -1px; width: 12px; height: 2px; background: #fff; box-shadow: 0 0 4px rgba(255, 200, 150, 0.9); transform-origin: 0 50%; }
+.hitmark i:nth-child(1) { transform: rotate(45deg) translateX(7px); }
+.hitmark i:nth-child(2) { transform: rotate(135deg) translateX(7px); }
+.hitmark i:nth-child(3) { transform: rotate(225deg) translateX(7px); }
+.hitmark i:nth-child(4) { transform: rotate(315deg) translateX(7px); }
+.hitmark.kill i { background: #ff6a4a; width: 16px; box-shadow: 0 0 8px rgba(255, 90, 60, 1); }
+.killmark { position: absolute; left: 0; top: 0; font-family: var(--font-display); font-weight: 700; font-size: 13px; letter-spacing: 0.3em; color: #ff7a55; text-shadow: 0 0 10px rgba(255, 90, 60, 0.8); opacity: 0; white-space: nowrap; }
+.killmark small { font-size: 9px; letter-spacing: 0.2em; opacity: 0.8; }
+@media (max-width: 1100px) { .weapons { display: none; } }

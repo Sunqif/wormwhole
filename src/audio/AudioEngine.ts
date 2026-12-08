@@ -544,6 +544,231 @@ export class AudioEngine {
     this.boom(this.ctx.currentTime, { from: 90, to: 35, dur: 0.6, gain: 0.5 * strength, noise: 0.35 * strength, reverb: 0.3 });
   }
 
+  // ---------------------------------------------------------------- weapons
+
+  private beamNodes: { o1: OscillatorNode; o2: OscillatorNode; n: AudioBufferSourceNode; f: BiquadFilterNode; g: GainNode } | null = null;
+  private railNodes: { o: OscillatorNode; o2: OscillatorNode; g: GainNode } | null = null;
+  private lastShot = 0;
+
+  /** A short percussive layer: filtered noise snap plus a pitched body. */
+  private snap(opts: { freq: number; to: number; dur: number; gain: number; noise: number; cutoff: number; reverb?: number; type?: OscillatorType }): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = opts.type ?? 'triangle';
+    o.frequency.setValueAtTime(opts.freq, t);
+    o.frequency.exponentialRampToValueAtTime(opts.to, t + opts.dur);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(opts.gain, t);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + opts.dur);
+    o.connect(og).connect(this.sfxBus);
+    o.start(t);
+    o.stop(t + opts.dur + 0.02);
+    const n = this.noiseSource(this.noiseBuf, false);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(opts.cutoff, t);
+    f.frequency.exponentialRampToValueAtTime(Math.max(60, opts.cutoff * 0.1), t + opts.dur);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(opts.noise, t);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + opts.dur * 0.8);
+    n.connect(f).connect(ng).connect(this.sfxBus);
+    if (opts.reverb) {
+      const send = ctx.createGain();
+      send.gain.value = opts.reverb;
+      ng.connect(send).connect(this.reverbSend);
+    }
+    n.start(t, Math.random() * 1.5);
+    n.stop(t + opts.dur);
+  }
+
+  weaponCannon(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastShot < 0.035) return;
+    this.lastShot = now;
+    this.snap({ freq: 180 + Math.random() * 30, to: 55, dur: 0.11, gain: 0.32, noise: 0.22, cutoff: 3800, reverb: 0.06 });
+  }
+
+  weaponHit(dist: number): void {
+    this.snap({ freq: 900 + Math.random() * 600, to: 300, dur: 0.06, gain: 0.05 * dist, noise: 0.12 * dist, cutoff: 6000 });
+  }
+
+  weaponDrone(dist: number): void {
+    this.snap({ freq: 1600, to: 500, dur: 0.07, gain: 0.05 * (0.4 + dist), noise: 0.02, cutoff: 3000, type: 'square' });
+  }
+
+  weaponDroneLaunch(): void {
+    if (!this.ctx) return;
+    this.swell(0.5);
+    [0, 0.12, 0.24, 0.36].forEach((d, i) => setTimeout(() => this.snap({ freq: 400 + i * 80, to: 900 + i * 100, dur: 0.18, gain: 0.08, noise: 0.06, cutoff: 2500, type: 'sawtooth' }), d * 1000));
+  }
+
+  weaponTorpedo(): void {
+    if (!this.ctx) return;
+    this.snap({ freq: 90, to: 40, dur: 0.25, gain: 0.3, noise: 0.15, cutoff: 900 });
+    // ignition whoosh a moment later
+    setTimeout(() => {
+      if (!this.ctx) return;
+      const ctx = this.ctx;
+      const t = ctx.currentTime;
+      const n = this.noiseSource(this.noiseBuf, false);
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = 1.2;
+      f.frequency.setValueAtTime(400, t);
+      f.frequency.exponentialRampToValueAtTime(2600, t + 0.6);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.3, t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.9);
+      n.connect(f).connect(g).connect(this.sfxBus);
+      const send = ctx.createGain();
+      send.gain.value = 0.25;
+      g.connect(send).connect(this.reverbSend);
+      n.start(t);
+      n.stop(t + 0.95);
+    }, 280);
+  }
+
+  weaponSplit(): void {
+    this.snap({ freq: 2200, to: 600, dur: 0.12, gain: 0.08, noise: 0.18, cutoff: 7000, reverb: 0.2 });
+  }
+
+  /** `size` ~0.3 (pebble) .. 1.5 (big blast), `dist` 0..1 closeness. */
+  weaponExplosion(size: number, dist: number): void {
+    if (!this.ctx) return;
+    const k = Math.max(0.12, dist);
+    this.boom(this.ctx.currentTime, { from: 70 + 50 / size, to: 24, dur: 0.6 + size * 1.0, gain: 0.55 * size * k, noise: 0.45 * size * k, reverb: 0.35 + size * 0.2 });
+    // crackle on top for close ones
+    if (dist > 0.3) this.snap({ freq: 3000, to: 800, dur: 0.15, gain: 0.04, noise: 0.25 * k, cutoff: 9000 });
+  }
+
+  weaponBeamCharge(level: number): void {
+    if (!this.ctx || level < 0.05 || Math.random() > 0.3) return;
+    this.beep(400 + level * 900, 0.05, 0.03 * level);
+  }
+
+  /** Lance beam hum on/off (level 0 stops it). */
+  weaponBeam(level: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (level > 0 && !this.beamNodes) {
+      const o1 = ctx.createOscillator();
+      o1.type = 'sawtooth';
+      o1.frequency.value = 74;
+      const o2 = ctx.createOscillator();
+      o2.type = 'square';
+      o2.frequency.value = 148.6;
+      const n = this.noiseSource(this.noiseBuf, true);
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 900;
+      f.Q.value = 0.7;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.06);
+      const og = ctx.createGain();
+      og.gain.value = 0.5;
+      o1.connect(og);
+      o2.connect(og);
+      og.connect(f);
+      n.connect(f);
+      f.connect(g).connect(this.sfxBus);
+      o1.start(t);
+      o2.start(t);
+      n.start(t);
+      this.beamNodes = { o1, o2, n, f, g };
+      this.snap({ freq: 300, to: 1400, dur: 0.18, gain: 0.12, noise: 0.2, cutoff: 6000, reverb: 0.2, type: 'sawtooth' });
+    } else if (level > 0 && this.beamNodes) {
+      this.beamNodes.f.frequency.setTargetAtTime(800 + Math.random() * 400, t, 0.03);
+    } else if (level <= 0 && this.beamNodes) {
+      const b = this.beamNodes;
+      this.beamNodes = null;
+      b.g.gain.cancelScheduledValues(t);
+      b.g.gain.setTargetAtTime(0, t, 0.04);
+      b.o1.stop(t + 0.3);
+      b.o2.stop(t + 0.3);
+      b.n.stop(t + 0.3);
+    }
+  }
+
+  /** Railgun capacitor whine (0 stops it). */
+  weaponRailCharge(level: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    if (level > 0) {
+      if (!this.railNodes) {
+        const o = ctx.createOscillator();
+        o.type = 'sine';
+        const o2 = ctx.createOscillator();
+        o2.type = 'sawtooth';
+        const g = ctx.createGain();
+        g.gain.value = 0;
+        const g2 = ctx.createGain();
+        g2.gain.value = 0.15;
+        o.connect(g);
+        o2.connect(g2).connect(g);
+        g.connect(this.sfxBus);
+        o.start(t);
+        o2.start(t);
+        this.railNodes = { o, o2, g };
+      }
+      const r = this.railNodes;
+      r.o.frequency.setTargetAtTime(300 + level * 2600, t, 0.03);
+      r.o2.frequency.setTargetAtTime(60 + level * 180, t, 0.03);
+      r.g.gain.setTargetAtTime(0.03 + level * 0.09, t, 0.03);
+    } else if (this.railNodes) {
+      const r = this.railNodes;
+      this.railNodes = null;
+      r.g.gain.cancelScheduledValues(t);
+      r.g.gain.setTargetAtTime(0, t, 0.02);
+      r.o.stop(t + 0.2);
+      r.o2.stop(t + 0.2);
+    }
+  }
+
+  weaponRail(power: number): void {
+    if (!this.ctx) return;
+    // a hard electric crack, a supersonic tear and a long sub thump
+    this.snap({ freq: 5000, to: 200, dur: 0.18, gain: 0.25 * power, noise: 0.6 * power, cutoff: 12000, reverb: 0.4, type: 'sawtooth' });
+    this.boom(this.ctx.currentTime, { from: 120, to: 26, dur: 1.4, gain: 0.7 * power, noise: 0.25 * power, reverb: 0.6 });
+  }
+
+  weaponSingularityLaunch(): void {
+    this.snap({ freq: 60, to: 240, dur: 0.5, gain: 0.25, noise: 0.05, cutoff: 600, reverb: 0.4, type: 'sine' });
+  }
+
+  weaponSingularity(): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    // a deep, falling, sucking drone over the well's life
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(110, t);
+    o.frequency.exponentialRampToValueAtTime(28, t + 5.2);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(1200, t);
+    f.frequency.exponentialRampToValueAtTime(120, t + 5.2);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.35, t + 0.3);
+    g.gain.setValueAtTime(0.35, t + 4.8);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 5.6);
+    o.connect(f).connect(g).connect(this.sfxBus);
+    const send = ctx.createGain();
+    send.gain.value = 0.4;
+    g.connect(send).connect(this.reverbSend);
+    o.start(t);
+    o.stop(t + 5.7);
+    this.boom(t, { from: 80, to: 20, dur: 1.2, gain: 0.5, noise: 0.2, reverb: 0.5 });
+  }
+
   // ---------------------------------------------------------------- control
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));

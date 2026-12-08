@@ -18,6 +18,8 @@ import { AudioEngine } from './audio/AudioEngine';
 import { HUD } from './ui/HUD';
 import { FlightInstruments } from './ui/FlightInstruments';
 import { VirtualCursor } from './ui/VirtualCursor';
+import { WeaponSystem, WEAPONS } from './combat/WeaponSystem';
+import { WeaponHUD } from './ui/WeaponHUD';
 import { Director, loadSettings, DEFAULT_SETTINGS, type DirectorSettings } from './ui/Director';
 import { StartScreen, PauseScreen } from './ui/Menus';
 import { NavMap } from './ui/NavMap';
@@ -59,6 +61,10 @@ export class App implements SequenceHost {
   private hud!: HUD;
   private instruments!: FlightInstruments;
   private cursor!: VirtualCursor;
+  private weapons!: WeaponSystem;
+  private weaponHud!: WeaponHUD;
+  private readonly combatSun = new THREE.Vector3(0, 1, 0);
+  private readonly aimNdc = new THREE.Vector2();
   private director!: Director;
   private startScreen!: StartScreen;
   private pauseScreen!: PauseScreen;
@@ -132,6 +138,14 @@ export class App implements SequenceHost {
         this.sweepLights.push(l);
         this.fg.add(l);
       }
+
+      this.combatSun.copy(this.origin.sunDirection);
+      this.weapons = new WeaponSystem(this.ship, this.engine.camera, this.audio, this.origin, this.combatSun, (power) => {
+        // the railgun kicks the ship back
+        this.flight.speed *= 1 - 0.18 * power;
+        this.ship.velocity.addScaledVector(this.ship.forward, -40 * power);
+      });
+      this.fg.add(this.weapons.group);
 
       await step(0.7, bi('校准引力透镜', 'CALIBRATING LENS'));
       this.post = new PostFX(this.engine.renderer, this.origin.bgScene, this.fg, this.engine.camera);
@@ -217,6 +231,7 @@ export class App implements SequenceHost {
     this.instruments = new FlightInstruments(body);
     this.cursor = new VirtualCursor(body, this.engine.canvas);
     this.hud = new HUD(body);
+    this.weaponHud = new WeaponHUD(this.hud.root, WEAPONS);
     this.director = new Director(body, this.settings);
     this.pauseScreen = new PauseScreen(body);
     this.navMap = new NavMap(body);
@@ -325,6 +340,8 @@ export class App implements SequenceHost {
     if (this.active) this.fg.remove(this.active.fgGroup);
     this.active = u;
     this.fg.add(u.fgGroup);
+    this.combatSun.copy(u.sunDirection);
+    this.weapons?.setUniverse(u);
     this.fg.environment = u.envMap;
     this.post.scenePass.bgScene = u.bgScene;
     const other = u === this.origin ? this.destination : this.origin;
@@ -425,6 +442,47 @@ export class App implements SequenceHost {
   }
 
   // --------------------------------------------------------------- actions
+  private selectWeapon(i: number): void {
+    if (this.state !== 'playing') return;
+    if (this.weapons.select(i)) {
+      const w = WEAPONS[i];
+      this.hud.toast(bi(w.zh, w.en), 1.2);
+      this.audio.beep(990, 0.06, 0.05);
+    }
+  }
+
+  /** Aim at the cross, fire, and feed the weapons' screen reactions to the camera. */
+  private updateWeapons(dt: number, time: number): void {
+    const enabled = this.state === 'playing' && !this.sequence.active && !this.demo;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    // aim point: the stand-in cross while the pointer is locked, else the real mouse
+    if (this.input.pointerLocked) {
+      const o = this.cursor.offset;
+      this.aimNdc.set((o.x / w) * 2, (-o.y / h) * 2);
+    } else if (this.input.mouse.inside) this.aimNdc.set(this.input.mouse.x, this.input.mouse.y);
+    else this.aimNdc.set(0, 0);
+    if (!enabled) this.weapons.stand();
+    if (this.sequence.active && this.weapons.drones.deployed) this.weapons.drones.dockAll();
+    this.engine.camera.updateMatrixWorld();
+    const fire = enabled && this.input.leftDown && !this.input.rightDown;
+    this.weapons.update(dt, time, enabled, fire, this.aimNdc, w, h);
+    const fx = this.weapons.fx;
+    if (fx.shake > 0.01) this.rig.shake = Math.max(this.rig.shake, fx.shake);
+    const L = this.post.scenePass.params;
+    L.singularity.copy(this.weapons.lens);
+    this.weaponHud.update(
+      enabled && this.hudVisible,
+      this.weapons.selected,
+      this.weapons.status(),
+      this.weapons.lock,
+      (this.aimNdc.x * 0.5 + 0.5) * w,
+      (-this.aimNdc.y * 0.5 + 0.5) * h,
+      this.weapons.hitPulse,
+      this.weapons.killPulse,
+    );
+  }
+
   private resetScene(): void {
     this.sequence.stop();
     this.demo = false;
@@ -448,6 +506,11 @@ export class App implements SequenceHost {
     this.wormhole.shock = -1;
     this.energy = 100;
     this.discovered = false;
+    for (const u of [this.origin, this.destination]) {
+      u.asteroids.restore();
+      for (const p of u.planets) p.clearImpacts();
+    }
+    this.weapons?.reset();
     this.rig.orbitYaw = this.rig.orbitPitch = 0;
     this.ship.group.updateMatrixWorld(true);
     this.ship.getForward(this.ship.forward);
@@ -592,6 +655,25 @@ export class App implements SequenceHost {
         case 'KeyH':
           this.toggleHud();
           break;
+        case 'Digit5':
+        case 'Digit6':
+        case 'Digit7':
+        case 'Digit8':
+        case 'Digit9':
+        case 'Digit0':
+          this.selectWeapon(code === 'Digit0' ? 5 : Number(code.slice(5)) - 5);
+          break;
+        case 'KeyF':
+          this.selectWeapon((this.weapons.selected + 1) % WEAPONS.length);
+          break;
+        case 'KeyG': {
+          const label = this.weapons.alt();
+          if (label) {
+            this.hud.toast(label, 1.4);
+            this.audio.uiClick();
+          }
+          break;
+        }
       }
     }
   }
@@ -656,6 +738,7 @@ export class App implements SequenceHost {
     this.ship.drive = this.sequence.active ? 1 : this.state === 'menu' ? 0 : this.flight.tierBlend;
     this.ship.update(dt, time, this.engine.pixelRatio);
     this.updateSweepLights();
+    this.updateWeapons(dt, time);
 
     // Wormhole + lens
     this.updateWormholeFx(dt, time);
@@ -867,6 +950,12 @@ export class App implements SequenceHost {
     u.uAberration.value = fx.aberration * k;
     u.uRadialBlur.value = fx.radialBlur * Math.min(1.4, k);
     u.uFlash.value = fx.flash;
+    const cf = this.weapons.fx;
+    if (cf.flash > fx.flash) {
+      u.uFlash.value = cf.flash;
+      u.uFlashColor.value.copy(cf.flashColor);
+    } else u.uFlashColor.value.setRGB(1, 1, 1);
+    u.uAberration.value += cf.aberration;
     u.uFade.value = fx.fade;
     u.uWarpTint.value = fx.warpTint * k;
     // Space compression at light speed (relativistic aberration): the sky squeezes toward the
@@ -1095,6 +1184,7 @@ export class App implements SequenceHost {
     this.destination.dispose();
     this.ship.dispose();
     this.cursor.dispose();
+    this.weapons.dispose();
     this.wormhole.dispose();
     this.dust.dispose();
     this.warpStreaks.dispose();

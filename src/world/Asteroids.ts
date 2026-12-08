@@ -23,7 +23,7 @@ function valueNoise3(x: number, y: number, z: number, seed: number): number {
  * A rubble-pile asteroid: an elongated, lumpy body with real craters (bowl + raised rim) and
  * baked albedo variation in vertex colours (dark regolith, brighter ejecta on fresh rims).
  */
-function makeRockGeometry(seed: number, detail: number): THREE.BufferGeometry {
+export function makeRockGeometry(seed: number, detail: number): THREE.BufferGeometry {
   const r = rng(seed * 7 + 1);
   // indexed, so the displaced surface gets smooth shared normals (no faceting)
   const ico = new THREE.IcosahedronGeometry(1, detail);
@@ -88,18 +88,22 @@ function makeRockGeometry(seed: number, detail: number): THREE.BufferGeometry {
  * Fine regolith relief in the fragment shader: object-space fbm turned into a bump on the
  * surface normal (screen-space derivatives), plus matching darkening in the crevices, so even
  * a small rock is rough and pitted at any distance instead of smooth and plasticky.
+ * Per instance, `aHot` (object-space hot spot direction, heat) makes the rock glow molten around
+ * where it was hit, brightest in the cracks, and `aScorch` darkens it with soot.
  */
-function rockMaterial(): THREE.MeshStandardMaterial {
+export function rockMaterial(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0.02, vertexColors: true, envMapIntensity: 0.35 });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRockP;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRockP = position;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockP;\nattribute vec4 aHot;\nattribute float aScorch;\nvarying vec4 vHot;\nvarying float vScorch;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRockP = position;\nvHot = aHot;\nvScorch = aScorch;');
     sh.fragmentShader = sh.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vRockP;
+        varying vec4 vHot;
+        varying float vScorch;
         float rh(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         float rn(vec3 p) {
           vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -127,9 +131,42 @@ function rockMaterial(): THREE.MeshStandardMaterial {
           normal = normalize(abs(det) * normal - grad);
         }`,
       )
-      .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= 0.6 + 0.6 * rockH(vRockP * 7.0);');
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb *= 0.6 + 0.6 * rockH(vRockP * 7.0);
+        diffuseColor.rgb *= 1.0 - min(vScorch, 1.0) * (0.55 + 0.3 * rockH(vRockP * 3.0 + 4.0));`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        if (vHot.w > 0.002) {
+          float hl = length(vHot.xyz);
+          float spread = 0.45 + 0.9 * min(vHot.w, 1.5);
+          float focus = hl > 0.01 ? exp(-pow(distance(normalize(vRockP), vHot.xyz / hl) / spread, 2.0)) : 1.0;
+          float hh = vHot.w * focus;
+          // molten in the cracks first, then the whole face as it gets white hot
+          float crack = 1.0 - smoothstep(0.36, 0.6, rH);
+          crack *= crack;
+          float glow = hh * (crack * 3.0 + smoothstep(0.9, 1.8, hh) * 0.45);
+          vec3 lava = mix(vec3(0.75, 0.05, 0.0), vec3(1.9, 0.75, 0.2), clamp((hh * 0.7 - 0.1) * (0.4 + crack), 0.0, 1.0));
+          totalEmissiveRadiance += lava * glow * 1.8;
+        }`,
+      );
   };
+  m.customProgramCacheKey = () => 'rock-hot';
   return m;
+}
+
+/** Per-instance heat / soot attributes the rock material reads. */
+export function addRockStateAttributes(g: THREE.BufferGeometry, count: number): { hot: THREE.InstancedBufferAttribute; scorch: THREE.InstancedBufferAttribute } {
+  const hot = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4);
+  const scorch = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+  hot.setUsage(THREE.DynamicDrawUsage);
+  scorch.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute('aHot', hot);
+  g.setAttribute('aScorch', scorch);
+  return { hot, scorch };
 }
 
 export interface AsteroidFieldOptions {
@@ -145,7 +182,8 @@ export interface AsteroidFieldOptions {
   tint: THREE.Color;
 }
 
-interface Rock {
+export interface Rock {
+  id: number;
   mesh: number;
   index: number;
   pos: THREE.Vector3;
@@ -154,37 +192,101 @@ interface Rock {
   spin: number;
   scale: number;
   drift: THREE.Vector3;
+  alive: boolean;
+  hp: number;
+  maxHp: number;
+  /** molten glow 0..~2, decays */
+  heat: number;
+  /** object-space direction of the hot spot */
+  hotDir: THREE.Vector3;
+  /** soot 0..1, permanent */
+  scorch: number;
+  color: THREE.Color;
+  /** part of the original field (restored on reset) */
+  original: boolean;
 }
 
-/** Instanced, tumbling rocky asteroids with baked displacement. */
+export interface RockHit {
+  rock: Rock;
+  t: number;
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+}
+
+/** What happened to a rock that was broken up, for the effects. */
+export interface RockBreak {
+  pos: THREE.Vector3;
+  scale: number;
+  color: THREE.Color;
+  children: Rock[];
+  velocity: THREE.Vector3;
+}
+
+interface RockSnapshot {
+  rock: Rock;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  drift: THREE.Vector3;
+  spin: number;
+}
+
+const hpFor = (scale: number) => 40 * Math.pow(scale, 1.5);
+
+/** Instanced, tumbling rocky asteroids with baked displacement, that can be shot to pieces. */
 export class AsteroidField {
   readonly group = new THREE.Group();
   private readonly meshes: THREE.InstancedMesh[] = [];
-  private readonly rocks: Rock[] = [];
+  readonly rocks: Rock[] = [];
   private readonly material: THREE.MeshStandardMaterial;
   private readonly geos: THREE.BufferGeometry[] = [];
+  /** half extents of each variant's shape, for exact-ish ray hits */
+  private readonly halfExt: THREE.Vector3[] = [];
+  private readonly state: { hot: THREE.InstancedBufferAttribute; scorch: THREE.InstancedBufferAttribute }[] = [];
+  private readonly free: number[][] = [];
+  private readonly snapshot: RockSnapshot[] = [];
   private readonly tmpM = new THREE.Matrix4();
   private readonly tmpQ = new THREE.Quaternion();
   private readonly tmpS = new THREE.Vector3();
   private readonly tmpC = new THREE.Color();
+  private readonly tmpV = new THREE.Vector3();
+  private readonly tmpV2 = new THREE.Vector3();
+  private readonly tmpQi = new THREE.Quaternion();
+  private nextId = 0;
+  private baseCount = 0;
+  private stateDirty = true;
 
   constructor(opts: AsteroidFieldOptions) {
     const r = rng(opts.seed);
     this.material = rockMaterial();
     const variants = 5;
     const perVariant = Math.ceil(opts.count / variants);
+    // spare instances per variant for the pieces broken-up rocks split into
+    const spare = Math.ceil(perVariant * 0.9) + 24;
+    const cap = perVariant + spare;
     for (let k = 0; k < variants; k++) {
       const g = makeRockGeometry(opts.seed * 10 + k, 5);
+      g.computeBoundingBox();
+      const bb = g.boundingBox!;
+      this.halfExt.push(new THREE.Vector3().subVectors(bb.max, bb.min).multiplyScalar(0.5 * 0.93));
+      this.state.push(addRockStateAttributes(g, cap));
       this.geos.push(g);
-      const im = new THREE.InstancedMesh(g, this.material, perVariant);
+      const im = new THREE.InstancedMesh(g, this.material, cap);
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.frustumCulled = false;
+      // only draw the slots in use (spares are taken from the bottom up)
+      im.count = perVariant;
+      this.baseCount = perVariant;
       this.meshes.push(im);
       this.group.add(im);
+      const fl: number[] = [];
+      for (let j = cap - 1; j >= perVariant; j--) fl.push(j);
+      this.free.push(fl);
+      // spare slots start hidden
+      this.tmpM.makeScale(0, 0, 0);
+      for (let j = perVariant; j < cap; j++) im.setMatrixAt(j, this.tmpM);
     }
     const line = new THREE.Line3();
     const closest = new THREE.Vector3();
-    const col = new THREE.Color();
     for (let i = 0; i < perVariant * variants; i++) {
       const mesh = i % variants;
       const index = Math.floor(i / variants);
@@ -203,44 +305,86 @@ export class AsteroidField {
       // a few monoliths, a population of boulders, few small rocks (power-law sizes)
       const big = r() < 0.05;
       const scale = big ? opts.maxScale * (1.6 + r() * 2.6) : opts.minScale + Math.pow(r(), 2.2) * (opts.maxScale - opts.minScale);
-      const rock: Rock = {
-        mesh,
-        index,
-        pos,
-        quat: new THREE.Quaternion().setFromEuler(new THREE.Euler(r() * 6.28, r() * 6.28, r() * 6.28)),
-        axis: new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).normalize(),
-        spin: (r() - 0.5) * (big ? 0.05 : 0.5),
-        scale,
-        drift: new THREE.Vector3(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(big ? 0.5 : 3),
-      };
-      this.rocks.push(rock);
       // real asteroids are dark (albedo ~0.05-0.25): carbonaceous, stony and the odd metallic one
       const kind = r();
       const shade = kind < 0.6 ? 0.16 + r() * 0.08 : kind < 0.92 ? 0.26 + r() * 0.1 : 0.36 + r() * 0.08;
-      col.copy(opts.tint).multiplyScalar(shade);
+      const col = opts.tint.clone().multiplyScalar(shade);
       if (kind >= 0.6 && kind < 0.92) col.multiply(this.tmpC.setRGB(1.06, 1.0, 0.92));
-      this.meshes[mesh].setColorAt(index, col);
+      const rock = this.makeRock(mesh, index, pos, scale, col, true);
+      rock.quat.setFromEuler(new THREE.Euler(r() * 6.28, r() * 6.28, r() * 6.28));
+      rock.axis.set(r() - 0.5, r() - 0.5, r() - 0.5).normalize();
+      rock.spin = (r() - 0.5) * (big ? 0.05 : 0.5);
+      rock.drift.set(r() - 0.5, r() - 0.5, r() - 0.5).multiplyScalar(big ? 0.5 : 3);
+      this.snapshot.push({ rock, pos: pos.clone(), quat: rock.quat.clone(), drift: rock.drift.clone(), spin: rock.spin });
     }
     for (const m of this.meshes) if (m.instanceColor) m.instanceColor.needsUpdate = true;
     this.update(0);
   }
 
+  private makeRock(mesh: number, index: number, pos: THREE.Vector3, scale: number, color: THREE.Color, original: boolean): Rock {
+    const hp = hpFor(scale);
+    const rock: Rock = {
+      id: this.nextId++,
+      mesh,
+      index,
+      pos,
+      quat: new THREE.Quaternion(),
+      axis: new THREE.Vector3(0, 1, 0),
+      spin: 0,
+      scale,
+      drift: new THREE.Vector3(),
+      alive: true,
+      hp,
+      maxHp: hp,
+      heat: 0,
+      hotDir: new THREE.Vector3(),
+      scorch: 0,
+      color,
+      original,
+    };
+    this.rocks.push(rock);
+    this.meshes[mesh].setColorAt(index, color);
+    return rock;
+  }
+
   update(dt: number): void {
+    const decay = Math.exp(-dt / 3.5);
     for (const rock of this.rocks) {
+      if (!rock.alive) continue;
       this.tmpQ.setFromAxisAngle(rock.axis, rock.spin * dt);
       rock.quat.premultiply(this.tmpQ);
       rock.pos.addScaledVector(rock.drift, dt);
       this.tmpS.setScalar(rock.scale);
       this.tmpM.compose(rock.pos, rock.quat, this.tmpS);
       this.meshes[rock.mesh].setMatrixAt(rock.index, this.tmpM);
+      if (rock.heat > 0.002) {
+        rock.heat *= decay;
+        if (rock.heat <= 0.002) rock.heat = 0;
+        this.writeState(rock);
+      }
     }
     for (const m of this.meshes) m.instanceMatrix.needsUpdate = true;
+    if (this.stateDirty) {
+      for (const s of this.state) {
+        s.hot.needsUpdate = true;
+        s.scorch.needsUpdate = true;
+      }
+      this.stateDirty = false;
+    }
+  }
+
+  private writeState(rock: Rock): void {
+    const s = this.state[rock.mesh];
+    s.hot.setXYZW(rock.index, rock.hotDir.x, rock.hotDir.y, rock.hotDir.z, rock.heat);
+    s.scorch.setX(rock.index, rock.scorch);
+    this.stateDirty = true;
   }
 
   /** Nearest asteroid (approximate surface distance); writes its centre into `outPos`. */
   nearest(p: THREE.Vector3, outPos: THREE.Vector3): number {
     let best = Infinity;
     for (const rock of this.rocks) {
+      if (!rock.alive) continue;
       const d = rock.pos.distanceTo(p) - rock.scale * 1.1;
       if (d < best) {
         best = d;
@@ -248,6 +392,176 @@ export class AsteroidField {
       }
     }
     return best;
+  }
+
+  /**
+   * First rock hit by a ray (origin, unit dir) within maxT. Rocks are tested as their own
+   * ellipsoid (the variant's extents, in the rock's tumbling frame), so hits land on the surface.
+   * `pad` widens every rock (aim assist).
+   */
+  raycast(o: THREE.Vector3, d: THREE.Vector3, maxT: number, out: RockHit | null, pad = 0, skip?: Set<Rock>): RockHit | null {
+    let best: Rock | null = null;
+    let bestT = maxT;
+    const lo = this.tmpV;
+    const ld = this.tmpV2;
+    for (const rock of this.rocks) {
+      if (!rock.alive || (skip && skip.has(rock))) continue;
+      const he = this.halfExt[rock.mesh];
+      const br = Math.max(he.x, he.y, he.z) * rock.scale + pad;
+      // bounding sphere first
+      const ox = rock.pos.x - o.x, oy = rock.pos.y - o.y, oz = rock.pos.z - o.z;
+      const tc = ox * d.x + oy * d.y + oz * d.z;
+      if (tc < -br || tc - br > bestT) continue;
+      const d2 = ox * ox + oy * oy + oz * oz - tc * tc;
+      if (d2 > br * br) continue;
+      // ellipsoid in the rock's frame
+      this.tmpQi.copy(rock.quat).invert();
+      lo.copy(o).sub(rock.pos).applyQuaternion(this.tmpQi);
+      ld.copy(d).applyQuaternion(this.tmpQi);
+      const sx = he.x * rock.scale + pad, sy = he.y * rock.scale + pad, sz = he.z * rock.scale + pad;
+      const ax = lo.x / sx, ay = lo.y / sy, az = lo.z / sz;
+      const bx = ld.x / sx, by = ld.y / sy, bz = ld.z / sz;
+      const A = bx * bx + by * by + bz * bz;
+      const B = ax * bx + ay * by + az * bz;
+      const C = ax * ax + ay * ay + az * az - 1;
+      const h = B * B - A * C;
+      if (h < 0) continue;
+      let t = (-B - Math.sqrt(h)) / A;
+      if (t < 0) t = C < 0 ? 0 : (-B + Math.sqrt(h)) / A;
+      if (t < 0 || t > bestT) continue;
+      bestT = t;
+      best = rock;
+    }
+    if (!best) return null;
+    const res = out ?? { rock: best, t: 0, point: new THREE.Vector3(), normal: new THREE.Vector3() };
+    res.rock = best;
+    res.t = bestT;
+    res.point.copy(o).addScaledVector(d, bestT);
+    // ellipsoid normal at the hit, back in world space
+    const he = this.halfExt[best.mesh];
+    this.tmpQi.copy(best.quat).invert();
+    lo.copy(res.point).sub(best.pos).applyQuaternion(this.tmpQi);
+    const sx = he.x * best.scale + pad, sy = he.y * best.scale + pad, sz = he.z * best.scale + pad;
+    res.normal.set(lo.x / (sx * sx), lo.y / (sy * sy), lo.z / (sz * sz)).normalize().applyQuaternion(best.quat);
+    return res;
+  }
+
+  /** Rocks whose surface is within `radius` of `p`. */
+  within(p: THREE.Vector3, radius: number, out: Rock[]): Rock[] {
+    out.length = 0;
+    for (const rock of this.rocks) {
+      if (!rock.alive) continue;
+      if (rock.pos.distanceTo(p) - rock.scale < radius) out.push(rock);
+    }
+    return out;
+  }
+
+  /**
+   * Deal damage at a point: heats the rock there, blackens it, knocks it about.
+   * Returns the break-up if this finished it off.
+   */
+  damage(rock: Rock, amount: number, point: THREE.Vector3, push: THREE.Vector3, heat: number): RockBreak | null {
+    if (!rock.alive) return null;
+    rock.hp -= amount;
+    // hot spot in the rock's own frame
+    this.tmpQi.copy(rock.quat).invert();
+    const local = this.tmpV.copy(point).sub(rock.pos).applyQuaternion(this.tmpQi);
+    if (local.lengthSq() > 1e-6) {
+      local.normalize();
+      if (rock.heat < 0.05) rock.hotDir.copy(local);
+      else rock.hotDir.lerp(local, 0.35).normalize();
+    }
+    rock.heat = Math.min(2, rock.heat + heat);
+    rock.scorch = Math.min(1, rock.scorch + heat * 0.08 + amount / rock.maxHp * 0.3);
+    // momentum: heavier rocks barely move
+    const mass = rock.scale * rock.scale * rock.scale;
+    rock.drift.addScaledVector(push, 1 / Math.max(1, mass * 0.02));
+    const kick = push.length() / Math.max(1, mass * 0.05);
+    if (kick > 0.01) {
+      this.tmpV.crossVectors(push, this.tmpV2.copy(point).sub(rock.pos)).normalize();
+      if (this.tmpV.lengthSq() > 0.5) {
+        rock.axis.multiplyScalar(Math.abs(rock.spin)).addScaledVector(this.tmpV, Math.min(kick, 3)).normalize();
+        rock.spin = Math.min(4, Math.abs(rock.spin) + Math.min(kick, 3));
+      }
+    }
+    this.writeState(rock);
+    if (rock.hp > 0) return null;
+    return this.breakUp(rock, push);
+  }
+
+  /** Destroy a rock; big ones split into tumbling pieces that keep the molten glow. */
+  breakUp(rock: Rock, push: THREE.Vector3, split = true): RockBreak {
+    rock.alive = false;
+    this.tmpM.makeScale(0, 0, 0);
+    this.meshes[rock.mesh].setMatrixAt(rock.index, this.tmpM);
+    this.state[rock.mesh].hot.setW(rock.index, 0);
+    this.stateDirty = true;
+    if (!rock.original) this.free[rock.mesh].push(rock.index);
+    const res: RockBreak = { pos: rock.pos.clone(), scale: rock.scale, color: rock.color.clone(), children: [], velocity: rock.drift.clone() };
+    if (split && rock.scale > 3.2) {
+      const n = rock.scale > 12 ? 4 : rock.scale > 6 ? 3 : 2;
+      const pushDir = this.tmpV2.copy(push);
+      const pl = pushDir.length();
+      if (pl > 1e-4) pushDir.multiplyScalar(1 / pl);
+      for (let i = 0; i < n; i++) {
+        const mesh = (rock.mesh + i + 1) % this.meshes.length;
+        const slot = this.free[mesh].pop();
+        if (slot === undefined) continue;
+        this.meshes[mesh].count = Math.max(this.meshes[mesh].count, slot + 1);
+        const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+        const sc = rock.scale * (0.36 + Math.random() * 0.2);
+        const child = this.makeRock(mesh, slot, rock.pos.clone().addScaledVector(dir, rock.scale * 0.45), sc, rock.color, false);
+        child.quat.setFromEuler(new THREE.Euler(Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3));
+        child.axis.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+        child.spin = 0.6 + Math.random() * 1.8;
+        child.drift.copy(rock.drift).addScaledVector(dir, 6 + Math.random() * 14 + rock.scale * 0.8).addScaledVector(pushDir, Math.min(pl * 0.02, 25));
+        child.heat = Math.min(1.6, rock.heat + 0.7);
+        child.hotDir.copy(dir).multiplyScalar(-1);
+        child.scorch = Math.min(1, rock.scorch + 0.3);
+        this.meshes[mesh].instanceColor!.needsUpdate = true;
+        this.writeState(child);
+        res.children.push(child);
+      }
+    }
+    // forget dead split pieces so the list doesn't grow without bound
+    if (!rock.original) {
+      const i = this.rocks.indexOf(rock);
+      if (i >= 0) this.rocks.splice(i, 1);
+    }
+    return res;
+  }
+
+  /** Put the original field back as it was. */
+  restore(): void {
+    for (let i = this.rocks.length - 1; i >= 0; i--) {
+      const r = this.rocks[i];
+      if (!r.original) {
+        if (r.alive) {
+          this.tmpM.makeScale(0, 0, 0);
+          this.meshes[r.mesh].setMatrixAt(r.index, this.tmpM);
+          this.state[r.mesh].hot.setW(r.index, 0);
+          this.free[r.mesh].push(r.index);
+        }
+        this.rocks.splice(i, 1);
+      }
+    }
+    for (const s of this.snapshot) {
+      const r = s.rock;
+      r.alive = true;
+      r.pos.copy(s.pos);
+      r.quat.copy(s.quat);
+      r.drift.copy(s.drift);
+      r.spin = s.spin;
+      r.hp = r.maxHp;
+      r.heat = 0;
+      r.scorch = 0;
+      this.writeState(r);
+    }
+    for (let k = 0; k < this.meshes.length; k++) {
+      this.meshes[k].count = this.baseCount;
+      this.free[k].sort((a, b) => b - a);
+    }
+    this.update(0);
   }
 
   dispose(): void {

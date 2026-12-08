@@ -41,6 +41,22 @@ npm run preview    # 本地预览 dist/
 | `T` / 顶部 **AUTO DEMO** | 自动演示整段跃迁 |
 | `Tab` / 顶部 **DIRECTOR** | 导演模式面板 |
 | `V` / `H` | 静音 / 隐藏 HUD |
+| 鼠标左键 | 开火（瞄准点就是十字光标所在处） |
+| `5` `6` `7` `8` `9` `0` / `F` | 选择 / 轮换武器 |
+| `G` | 武器副功能：鱼雷切换连续 / 集束，无人机召回 |
+
+### 武器 / Weapons
+
+所有武器都有实体弹体和完整特效，能打小行星和行星：小行星被打的位置会发红熔化、留下焦黑，受力翻滚，打碎时炸出火球、冲击波、带烟尾的灼热碎块和尘埃云，大块的会裂成几块继续翻滚；行星表面留下焦黑弹坑和放射状溅射纹，熔融的火核和向外蔓延的火环会燃烧一分多钟。准星对着目标时 HUD 会锁定并显示距离和剩余结构。
+
+| 武器 | 说明 |
+|---|---|
+| **5 · 高速机炮 AUTOCANNON** | 机头两门炮交替射击，每秒 22 发曳光弹，枪口焰与火花，命中处溅射火花碎石 |
+| **6 · 星际鱼雷 TORPEDO** | 从翼下挂架脱离、点火、追踪锁定目标。`G` 切换：**连续**（按住齐射）／**集束**（一枚母弹在接近目标时散开成 8 枚子弹头环绕命中，耗 4 发）。弹药 24，缓慢再装填 |
+| **7 · 高能光束 LANCE BEAM** | 背部炮塔充能后发出持续光束，命中点白热、熔岩飞溅，扫过行星会烧出一道燃烧的痕迹；持续发射会过热 |
+| **8 · 战斗无人机 DRONES** | 4 架无人机从机腹弹出伴飞，对锁定目标成对做环绕扫射，目标被毁后自动找附近的下一块；`G` 召回 |
+| **9 · 电磁轨道炮 RAILGUN** | 按住充能（满充自动发射，松开提前发射），超高速弹丸瞬间贯穿最多 6 块小行星，留下扭曲的电离光迹，后坐力把飞船往后推 |
+| **0 · 奇点炸弹 SINGULARITY** | 发射一颗微型黑洞：张开后把周围的小行星、碎块和尘埃卷入并在核心碾碎，背景星光被引力透镜弯成爱因斯坦环，5 秒后坍缩爆发 |
 
 ### 推进档位 / Drive tiers
 
@@ -107,7 +123,10 @@ src/
   ship/                   ShipModel、Ship、EngineFlame、EngineExhaust、
                           WarpRings（曲率场环）、FlightController（四档推进）
   world/ (v2)             BlackHole（光线追踪黑洞）、Comet（彗星）
-  ui/ (v2)                NavMap（雷达 + 星图）
+  ui/ (v2)                NavMap（雷达 + 星图）、WeaponHUD、VirtualCursor
+  combat/                 WeaponSystem（六种武器、锁定、命中结算）、Drones、Ordnance（鱼雷 / 无人机模型）
+  combat/fx/              CombatFX（爆炸编排）、ParticleLayer（GPU 实例化粒子）、Debris（碎块）、
+                          Shockwaves（冲击波环）、BeamMesh（光束）
   wormhole/               Wormhole（环、喉口、粒子、冲击波）、WarpStreaks（光速星光）
   post/                   LensedScenePass（引力透镜 + 光行差空间压缩）、PostFX（后期链）
   sequence/               PhaseTimeline（状态机）、WarpSequence（编排）

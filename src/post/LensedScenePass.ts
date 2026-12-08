@@ -52,6 +52,8 @@ export interface LensParams {
   /** Bubble centre (world) and [half-length along the flight axis, radius]. */
   drivePos: THREE.Vector3;
   driveSize: THREE.Vector2;
+  /** point-mass lens (a weapon's singularity): xyz position, w strength 0..1 */
+  singularity: THREE.Vector4;
 }
 
 const LENS_FRAG = /* glsl */ `
@@ -71,6 +73,7 @@ const LENS_FRAG = /* glsl */ `
   uniform float uDrive;
   uniform vec3 uDrivePos;
   uniform vec2 uDriveSize;
+  uniform vec4 uSing;
   uniform vec3 uVelDir;
   uniform vec3 uColorA, uColorB;
   varying vec2 vUv;
@@ -380,6 +383,25 @@ const LENS_FRAG = /* glsl */ `
     return col * k * Rr + rimCol * min(rm * 0.25, 0.8) * uDrive;
   }
 
+  // A small artificial black hole (the singularity weapon): light passing it is bent round toward
+  // the mass by alpha = thetaE^2 / theta, drawing an Einstein ring of the sky behind it.
+  void singLens(inout vec3 d) {
+    vec3 toP = uSing.xyz - uCamPos;
+    float dist = length(toP);
+    if (dist < 1.0) return;
+    vec3 n = toP / dist;
+    float c = dot(d, n);
+    if (c <= 0.0) return;
+    vec3 perp = n - d * c;
+    float s = length(perp);
+    float theta = asin(clamp(s, 0.0, 1.0));
+    float thetaE = uSing.w * 30.0 / dist;
+    if (theta > thetaE * 14.0) return;
+    float alpha = thetaE * thetaE / max(theta, thetaE * 0.35);
+    vec3 toward = s > 1e-6 ? perp / s : vec3(0.0);
+    d = normalize(d + toward * min(alpha, 1.2));
+  }
+
   void main() {
     vec4 vp = uInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
     vec3 d = normalize((uCamWorld * vec4(normalize(vp.xyz / vp.w), 0.0)).xyz);
@@ -395,6 +417,7 @@ const LENS_FRAG = /* glsl */ `
     if (uBeta > 0.001 && uBubble > 0.001) shell = warpBubble(d);
     if (uWake > 0.001) shell += warpWake(d);
     if (uDrive > 0.001) shell += warpDrive(d);
+    if (uSing.w > 0.001) singLens(d);
     bool bent = dot(d, d0) < 0.9999999;
 
     vec3 tint = vec3(1.0);
@@ -559,6 +582,7 @@ export class LensedScenePass extends Pass {
       drive: 0,
       drivePos: new THREE.Vector3(),
       driveSize: new THREE.Vector2(13, 8),
+      singularity: new THREE.Vector4(),
     };
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
@@ -599,6 +623,7 @@ export class LensedScenePass extends Pass {
         uDrive: { value: 0 },
         uDrivePos: { value: new THREE.Vector3() },
         uDriveSize: { value: new THREE.Vector2(13, 8) },
+        uSing: { value: new THREE.Vector4() },
         uColorA: { value: this.params.colorA },
         uColorB: { value: this.params.colorB },
       },
@@ -670,6 +695,7 @@ export class LensedScenePass extends Pass {
     u.uDrive.value = Math.min(1.5, Math.max(0, p.drive));
     u.uDrivePos.value.copy(p.drivePos);
     u.uDriveSize.value.copy(p.driveSize);
+    u.uSing.value.copy(p.singularity);
 
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.clear(true, true, false);

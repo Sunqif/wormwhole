@@ -23,6 +23,9 @@ export interface PlanetOptions {
   nameZh?: string;
 }
 
+/** Weapon impact scars kept per planet. */
+const IMPACTS = 16;
+
 const KIND_INDEX: Record<PlanetKind, number> = { gas: 0, rocky: 1, ocean: 2, ice: 3 };
 
 /** Procedurally shaded planet with an atmospheric rim and optional ring system. */
@@ -33,10 +36,19 @@ export class Planet {
   private readonly ringMat?: THREE.ShaderMaterial;
   private readonly body: THREE.Mesh;
   private readonly rotationSpeed: number;
+  readonly radius: number;
+  readonly name: string;
+  readonly nameZh: string;
+  private impactNext = 0;
+  private time = 0;
+  private readonly tmpV = new THREE.Vector3();
   private readonly disposables: { dispose(): void }[] = [];
 
   constructor(opts: PlanetOptions, sunDir: THREE.Vector3, sunColor: THREE.Color) {
     this.rotationSpeed = opts.rotationSpeed ?? 0.004;
+    this.radius = opts.radius;
+    this.name = opts.name ?? 'PLANET';
+    this.nameZh = opts.nameZh ?? '行星';
     this.group.position.copy(opts.position);
 
     this.surfaceMat = new THREE.ShaderMaterial({
@@ -51,6 +63,8 @@ export class Planet {
         uSeed: { value: opts.seed },
         uTime: { value: 0 },
         uFill: { value: opts.fill ?? new THREE.Color(0.02, 0.02, 0.025) },
+        uImp: { value: Array.from({ length: IMPACTS }, () => new THREE.Vector4(0, 1, 0, -1)) },
+        uImpS: { value: Array.from({ length: IMPACTS }, () => new THREE.Vector2(0.05, 0)) },
       },
       vertexShader: /* glsl */ `
         varying vec3 vObj;
@@ -67,6 +81,8 @@ export class Planet {
       fragmentShader: /* glsl */ `
         uniform vec3 uSunDir, uSunColor, uA, uB, uC, uAtmo, uFill;
         uniform float uKind, uSeed, uTime;
+        uniform vec4 uImp[${IMPACTS}];
+        uniform vec2 uImpS[${IMPACTS}];
         varying vec3 vObj;
         varying vec3 vNormalW;
         varying vec3 vPosW;
@@ -118,6 +134,28 @@ export class Planet {
             float bands = sin(p.y * 9.0 + fbm3(p * 4.0 + uSeed) * 1.5) * 0.5 + 0.5;
             albedo = mix(uA, uB, bands);
             albedo = mix(albedo, uC, smoothstep(0.3, 0.7, fbm3(p * 5.0)) * 0.4);
+          }
+          // weapon impacts: a permanent blackened crater with rays of ejecta, a molten core that
+          // cools over a minute or so, and a ring of fire spreading out across the surface
+          vec3 burn = vec3(0.0);
+          for (int i = 0; i < ${IMPACTS}; i++) {
+            vec4 I = uImp[i];
+            if (I.w < 0.0) continue;
+            float age = max(uTime - I.w, 0.0);
+            float sz = uImpS[i].x;
+            float st = uImpS[i].y;
+            float d = acos(clamp(dot(p, I.xyz), -1.0, 1.0)) / sz;
+            if (d > 5.0) continue;
+            float nz = fbm3(p * (14.0 / sz * 0.05) + I.xyz * 9.0);
+            float crater = smoothstep(1.15, 0.2, d + (nz - 0.5) * 0.5);
+            float ejecta = smoothstep(4.0, 1.0, d) * smoothstep(0.35, 0.75, fbm3(p * 60.0 + I.xyz * 3.0)) * 0.6;
+            albedo *= 1.0 - min(st, 1.0) * (crater * 0.8 + ejecta * 0.45);
+            float cool = exp(-age / (10.0 + 30.0 * st));
+            float core = smoothstep(0.9, 0.0, d + (nz - 0.5) * 0.6) * cool;
+            float front = min(age * 0.35, 3.2);
+            float ring = exp(-pow((d - front) * 2.2, 2.0)) * exp(-age / (6.0 + 20.0 * st)) * smoothstep(0.3, 0.7, nz + 0.25);
+            float flick = 0.75 + 0.25 * sin(uTime * 9.0 + nz * 20.0);
+            burn += (vec3(2.4, 0.95, 0.25) * core * (0.6 + 0.6 * nz) + vec3(2.0, 0.55, 0.08) * ring * flick) * st;
           }
           vec3 n = normalize(vNormalW);
           vec3 v = normalize(cameraPosition - vPosW);
@@ -261,6 +299,39 @@ export class Planet {
   update(dt: number, time: number): void {
     this.body.rotation.y += this.rotationSpeed * dt;
     this.surfaceMat.uniforms.uTime.value = time;
+    this.time = time;
+  }
+
+  get position(): THREE.Vector3 {
+    return this.group.position;
+  }
+
+  /** Distance along a ray (unit dir) to the surface, or -1. */
+  intersect(o: THREE.Vector3, d: THREE.Vector3, maxT: number): number {
+    const oc = this.tmpV.copy(o).sub(this.group.position);
+    const b = oc.dot(d);
+    const c = oc.lengthSq() - this.radius * this.radius;
+    const h = b * b - c;
+    if (h < 0) return -1;
+    const t = -b - Math.sqrt(h);
+    return t >= 0 && t <= maxT ? t : -1;
+  }
+
+  /**
+   * Scar the surface where it was hit: `size` is the crater radius in world units, `strength`
+   * 0..1.5 sets how dark and how long it burns. Scars turn with the planet.
+   */
+  impact(point: THREE.Vector3, size: number, strength: number): void {
+    this.body.updateMatrixWorld();
+    const local = this.body.worldToLocal(this.tmpV.copy(point)).normalize();
+    const i = this.impactNext;
+    this.impactNext = (i + 1) % IMPACTS;
+    (this.surfaceMat.uniforms.uImp.value as THREE.Vector4[])[i].set(local.x, local.y, local.z, this.time);
+    (this.surfaceMat.uniforms.uImpS.value as THREE.Vector2[])[i].set(Math.max(0.004, size / this.radius), strength);
+  }
+
+  clearImpacts(): void {
+    for (const v of this.surfaceMat.uniforms.uImp.value as THREE.Vector4[]) v.w = -1;
   }
 
   dispose(): void {

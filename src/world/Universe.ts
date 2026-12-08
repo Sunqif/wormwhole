@@ -81,7 +81,7 @@ export class Universe {
   private readonly stars: Starfield;
   private readonly nebula: Nebula;
   private readonly dustClouds: DustClouds;
-  private readonly planets: Planet[] = [];
+  readonly planets: Planet[] = [];
   private readonly suns: Sun[] = [];
   private readonly galaxy?: Galaxy;
   readonly asteroids: AsteroidField;

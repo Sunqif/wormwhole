@@ -22,6 +22,11 @@ export class VirtualCursor {
     window.addEventListener('mousemove', this.onMove);
   }
 
+  /** Offset of the cross from the screen centre, in CSS pixels. */
+  get offset(): { x: number; y: number } {
+    return { x: this.x, y: this.y };
+  }
+
   update(dt: number, show: boolean): void {
     const locked = document.pointerLockElement === this.target;
     const on = show && locked;
